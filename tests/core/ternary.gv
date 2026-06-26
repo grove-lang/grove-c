@@ -1,0 +1,10 @@
+use core:io
+
+fun main()-> I32 {
+    var x: I32 = true ? 7 : 11
+    var nested: I32 = false ? 1 : true ? 9 : 3
+    var selected: I32 = (x == 7) ? x + nested : 0
+    io:write(selected.to_string())
+    io:write("\n")
+    return selected == 16 ? 0 : 1
+}

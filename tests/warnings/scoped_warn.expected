@@ -1,0 +1,3 @@
+# The diagnostic pipeline must produce no warnings for scoped_warn.gv.
+# `warn` is lexical: a policy applies only to its annotated declaration,
+# statement, or block and is inherited by nested semantic scopes.

@@ -1,0 +1,31 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'pathname'
+load File.join(__dir__, '..', 'lib', 'common')
+load File.join(__dir__, '..', 'lib', 'lsp-contract')
+
+build_dir = GroveCI.parse_build_dir!(ARGV)
+GroveCI.require_grove_binary!(build_dir)
+
+GroveCI.with_temporary_prefix do |prefix|
+  GroveCI.run!(['cmake', '--install', build_dir.to_s, '--prefix', prefix.to_s])
+
+  grove = prefix.join('bin', 'grove')
+  gvc = prefix.join('bin', 'gvc')
+  abort "ci/install/prefix: missing installed grove executable: #{grove}" unless grove.file? && grove.executable?
+  abort "ci/install/prefix: missing installed gvc executable: #{gvc}" unless gvc.file? && gvc.executable?
+
+  GroveCI.run!([gvc.to_s, 'toolchain', 'doctor', '--no-color'])
+  GroveCI.run!([grove.to_s, '--version', '--no-color'])
+  GroveCI.run!([grove.to_s, 'check', GroveCI::ROOT.join('tests/core/explicit_module.gv').to_s, '--no-color'])
+
+  # These two contracts deliberately clear all discovery variables. Keeping
+  # them under prefix-install proves the post-install launcher path used by
+  # users and by the VS Code extension, rather than only a checkout runtime.
+  GroveCI.run!([GroveCI::ROOT.join('ci', 'smoke', 'runtime-discovery').to_s, prefix.to_s])
+  GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'installed-runtime').to_s, prefix.to_s])
+end
+
+puts 'ci/install/prefix: ok'

@@ -1,0 +1,41 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'pathname'
+load File.join(__dir__, '..', 'lib', 'common')
+
+extension_root = GroveCI::ROOT.join('extensions', 'vscode-grove')
+abort "ci/extension/vscode: missing extension source: #{extension_root}" unless extension_root.directory?
+
+GroveCI.run!(%w[npm run check], chdir: extension_root)
+# Runtime configuration accepts either the runtime root or one explicit
+# core manifest. Both values are canonical inputs to the language-server child.
+GroveCI.run!(['node', '-e', <<~'NODE', GroveCI::ROOT.to_s], chdir: extension_root)
+  const path = require('path');
+  const root = process.argv[1];
+  const { resolveToolchainEnvironment } = require('./src/lsp/runtime-config');
+  const registry = path.join(root, 'toolchain', 'DEFAULT.conf');
+  const profile = /(^|\n)default\s*=\s*"([^"]+)"/m.exec(require('fs').readFileSync(registry, 'utf8'))?.[2];
+  if (!profile) throw new Error('toolchain registry has no default profile');
+  const manifest = path.join(root, 'toolchain', profile, 'core', 'CORE-MANIFEST.conf');
+  const runtime = resolveToolchainEnvironment({ runtimePath: root });
+  if (runtime.environment.GROVE_HOME !== root) throw new Error('runtime root was not exported as GROVE_HOME');
+  if (runtime.environment.GROVE_CORE_MANIFEST !== manifest) throw new Error('runtime default profile was not exported as GROVE_CORE_MANIFEST');
+  const explicit = resolveToolchainEnvironment({ manifestPath: manifest });
+  if (explicit.environment.GROVE_CORE_MANIFEST !== manifest) throw new Error('explicit manifest did not take precedence');
+NODE
+# Node syntax checking cannot distinguish a real CRLF protocol delimiter from a
+# literal backslash sequence. Round-trip a framed initialize request explicitly.
+GroveCI.run!(['node', '-e', <<~'NODE'], chdir: extension_root)
+  const { encodeMessage, readFrame } = require('./src/lsp/framing');
+  const frame = encodeMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' }).frame;
+  if (!frame.includes(Buffer.from('\r\n\r\n', 'ascii'))) process.exit(2);
+  const parsed = readFrame(frame);
+  if (!parsed.message || parsed.message.id !== 1) process.exit(3);
+NODE
+GroveCI.run!(%w[npm run package], chdir: extension_root)
+
+packages = extension_root.glob('*.vsix')
+abort 'ci/extension/vscode: packaging completed without a .vsix artifact' if packages.empty?
+puts "ci/extension/vscode: ok (#{packages.map(&:basename).join(', ')})"

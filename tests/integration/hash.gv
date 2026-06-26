@@ -1,0 +1,12 @@
+use std:hash
+
+fun main()-> I32 {
+    var digest = hash:sha256("abc").unwrap()
+    if not digest.hex().unwrap().equals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") {
+        return 1
+    }
+    if hash:crc32("123456789") != 3421780262 as U32 { return 2 }
+    var decoded = hash:hex_decode(str("00aF")).unwrap()
+    if decoded.len() != 2 or decoded.at(0) != 0 or decoded.at(1) != 175 { return 3 }
+    return 0
+}

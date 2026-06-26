@@ -1,0 +1,162 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Grove editor-integration installer.
+#
+# This helper is deliberately separate from the privileged Grove installer.
+# Editor CLIs write beneath a desktop user's HOME; invoking them as root writes
+# into the wrong account and can be rejected by the editor itself.
+#
+# The system installer completes its CMake install and toolchain doctor check
+# first. Only after that succeeds, and only after the user accepts, it creates a
+# separate process with the original sudo user's uid/gid and runs this program.
+# This file refuses root execution as a second safety boundary.
+#
+# This program changes only two places after a backend is selected:
+#   1. it packages the selected extension below extensions/ in this checkout;
+#   2. it asks the editor's own CLI to install that package for the current user.
+#
+# It never invokes sudo, changes uid/gid, edits Grove's system runtime, adds
+# repositories, downloads shell scripts, evaluates text, or opens a shell.
+# Commands are arrays passed directly to system(*argv).
+#
+# Usage:
+#   ./scripts/extension-install
+#   ./scripts/extension-install --editor vscode
+#   ./scripts/extension-install --editor vscode --code /usr/bin/code
+#   ./scripts/extension-install --list
+
+require 'json'
+require 'optparse'
+require 'pathname'
+require 'shellwords'
+
+ROOT = Pathname.new(File.realpath(File.join(__dir__, '..'))).freeze
+
+def run!(argv, chdir: ROOT)
+  puts "+ #{Shellwords.join(argv.map(&:to_s))}"
+  ok = system(*argv.map(&:to_s), chdir: chdir.to_s)
+  code = $?&.exitstatus
+  abort "extension-install: command failed#{code ? " (status #{code})" : ''}" unless ok
+end
+
+def executable_in_path?(name)
+  ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? do |directory|
+    path = File.join(directory, name)
+    File.file?(path) && File.executable?(path)
+  end
+end
+
+# Each editor backend owns its package source, preflight and install command.
+# The registry keeps editor-specific knowledge out of the system installer.
+class VisualStudioCodeBackend
+  ID = 'vscode'
+  LABEL = 'Visual Studio Code'
+
+  def initialize(code_path: nil)
+    @code_path = code_path
+  end
+
+  def source_directory = ROOT.join('extensions', 'vscode-grove')
+
+  def code_command
+    return File.expand_path(@code_path) if @code_path && !@code_path.empty?
+    ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).each do |directory|
+      candidate = File.join(directory, 'code')
+      return candidate if File.file?(candidate) && File.executable?(candidate)
+    end
+    'code'
+  end
+
+  def available?
+    path = code_command
+    File.file?(path) && File.executable?(path)
+  end
+
+  def status
+    available? ? 'ready' : "CLI not found (expected #{code_command})"
+  end
+
+  def install!
+    abort 'extension-install: npm is required to package the Visual Studio Code extension' unless executable_in_path?('npm')
+    abort "extension-install: missing extension source directory: #{source_directory}" unless source_directory.directory?
+
+    manifest = source_directory.join('package.json')
+    data = JSON.parse(manifest.read(encoding: 'UTF-8'))
+    bundle = source_directory.join("#{data.fetch('name')}-#{data.fetch('version')}.vsix")
+
+    # The package script is declared by this repository in package.json. Its
+    # output remains visible in the terminal. npx may retrieve VSCE through npm
+    # when it is not cached; that happens only after the user selected this
+    # backend and only through npm's normal package mechanism.
+    run!(%w[npm run package], chdir: source_directory)
+    abort "extension-install: package command did not produce #{bundle}" unless bundle.file?
+
+    command = code_command
+    abort "extension-install: Visual Studio Code CLI not found: #{command}" unless File.file?(command) && File.executable?(command)
+    run!([command, '--install-extension', bundle.to_s, '--force'])
+    puts 'extension-install: installed Grove for Visual Studio Code'
+  rescue KeyError => error
+    abort "extension-install: package.json misses required metadata: #{error.message}"
+  rescue JSON::ParserError => error
+    abort "extension-install: invalid package.json: #{error.message}"
+  end
+end
+
+def registry(code_path)
+  { 'vscode' => VisualStudioCodeBackend.new(code_path: code_path) }
+end
+
+def help
+  puts <<~TEXT
+    Usage: ./scripts/extension-install [options]
+
+    Options:
+      --list                 list registered editor backends
+      --editor ID            choose a backend without the numeric prompt
+      --code PATH            path to Visual Studio Code's code CLI
+      -h, --help             print this help
+  TEXT
+end
+
+options = { editor: nil, code: nil, list: false }
+parser = OptionParser.new do |opts|
+  opts.on('--list', 'list registered editor backends') { options[:list] = true }
+  opts.on('--editor ID', 'choose a backend') { |value| options[:editor] = value }
+  opts.on('--code PATH', 'path to the Visual Studio Code CLI') { |value| options[:code] = value }
+  opts.on('-h', '--help', 'print help') { help; exit 0 }
+end
+begin
+  parser.parse!
+  abort "extension-install: unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
+rescue OptionParser::ParseError => error
+  warn "extension-install: #{error.message}"
+  warn parser
+  exit 2
+end
+
+abort 'extension-install: run this as the desktop user, never through sudo' if Process.euid.zero?
+backends = registry(options[:code])
+if options[:list]
+  backends.each_value { |backend| puts "#{backend.class::ID}\t#{backend.class::LABEL}\t#{backend.status}" }
+  exit 0
+end
+
+selected = options[:editor]
+if selected.nil?
+  abort 'extension-install: --editor is required without an interactive terminal' unless $stdin.tty? && $stdout.tty?
+  entries = backends.values
+  puts 'Select the Grove editor integration to install:'
+  entries.each_with_index { |backend, index| puts "  #{index + 1}) #{backend.class::LABEL} (#{backend.class::ID}; #{backend.status})" }
+  print 'Editor number [1]: '
+  answer = $stdin.gets.to_s.strip
+  answer = '1' if answer.empty?
+  index = Integer(answer, exception: false)
+  abort "extension-install: invalid editor selection #{answer.inspect}" unless index && index.between?(1, entries.length)
+  selected = entries.fetch(index - 1).class::ID
+end
+
+backend = backends[selected]
+abort "extension-install: unknown editor #{selected.inspect}; run ./scripts/extension-install --list" unless backend
+puts "extension-install: selected #{backend.class::LABEL}"
+backend.install!

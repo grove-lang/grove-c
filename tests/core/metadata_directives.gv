@@ -1,0 +1,21 @@
+// Metadata is open: tools may consume @since without compiler behavior.
+@since("1.0.0")
+@warning("the slow route is intentional in this fixture")
+fun slow_value()-> I32 {
+    return 40
+}
+
+@deprecated("prefer slow_value")
+@note("kept only to verify source metadata diagnostics")
+fun discouraged_value()-> I32 {
+    return 2
+}
+
+@[abi("C")]
+export fun grove_metadata_boundary()-> I32 {
+    return 0
+}
+
+fun main()-> I32 {
+    return slow_value() + discouraged_value() - 42
+}

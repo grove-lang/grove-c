@@ -1,0 +1,21 @@
+///////////////////////////////////////////////////////////////////////////////
+// std:types
+//
+// Layout and category helpers built on std:any.  These are ordinary generic
+// functions, so callers use the same API in runtime code and templates.
+///////////////////////////////////////////////////////////////////////////////
+
+use std:any
+
+pub fun size_of<T>()-> USize {
+    return any:type_of<T>().size()
+}
+
+pub fun is_float<T>()-> Bool {
+    var id = any:type_id<T>()
+    return id.equals(any:TypeId:of<F8>()) or
+           id.equals(any:TypeId:of<F16>()) or
+           id.equals(any:TypeId:of<F32>()) or
+           id.equals(any:TypeId:of<F64>()) or
+           id.equals(any:TypeId:of<F128>())
+}

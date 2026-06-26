@@ -1,0 +1,12 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+#
+require 'pathname'
+load File.join(__dir__, '..', '..', 'build-scripts', 'common')
+
+sdk = GroveBuild.audit_vendored_llvm!
+archives = sdk.join('lib').glob('*.a').length
+abort "ci: vendored LLVM SDK has no static archives: #{sdk}" if archives.zero?
+
+puts "ci: vendored LLVM SDK: #{sdk.relative_path_from(GroveBuild::ROOT)}"
+puts "ci: static LLVM archives: #{archives}"

@@ -1,0 +1,8 @@
+macro twice {
+    ($value:expr) => { $value + $value }
+}
+
+fun main() {
+    var value = twice(21)
+    println("{}", value)
+}

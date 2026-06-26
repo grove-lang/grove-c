@@ -1,0 +1,20 @@
+name: Feature request
+description: Propose a focused Grove C improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: What concrete limitation does this solve?
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Proposed behavior
+      description: Include syntax, CLI, diagnostic, runtime, or tooling examples where relevant.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Alternatives
+      description: Describe existing workarounds or designs considered.

@@ -1,0 +1,48 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:scheduler
+//
+// POSIX task backend selected by this target pack. It owns Timespec conversion,
+// EINTR retry and platform result conventions; std:task only exposes duration APIs.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use std:time.Duration
+use core:internal:backend:posix_host as posix
+use core:posix:c:types.Timespec
+
+pub fun timespec_from_duration(duration: Duration)-> Timespec {
+    return Timespec:new(duration.seconds(), duration.nanoseconds())
+}
+
+pub fun sleep_until_complete(request: Timespec)-> Result<(), String> {
+    var pending = request
+    for _ in 0.. {
+        var remaining = Timespec:zero()
+        var status = posix:nanosleep(&pending, &remaining)
+        if status == 0 {
+            return Result:Ok()
+        }
+        if posix:errno() != posix:EINTR {
+            return Result:Err(String:from("nanosleep failed"))
+        }
+        if remaining.is_zero() {
+            return Result:Ok()
+        }
+        pending = remaining
+    }
+}
+
+pub fun sleep_duration(duration: Duration)-> Result<(), String> {
+    if duration.is_negative() {
+        return Result:Err(String:from("sleep duration cannot be negative"))
+    }
+    return sleep_until_complete(timespec_from_duration(duration))
+}
+
+pub fun yield_now()-> Result<(), String> {
+    if posix:sched_yield() != 0 {
+        return Result:Err(String:from("sched_yield failed"))
+    }
+    return Result:Ok()
+}

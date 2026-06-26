@@ -1,0 +1,13 @@
+use std:fs
+
+fun main() {
+    var path = String:from("grove-example.txt")
+    fs:write_string_to(path, String:from("written by Grove\n")).unwrap()
+
+    match fs:read_to_string(path) {
+        Result:Ok(text) => println("{}", text),
+        Result:Err(error) => eprintln("{}", error),
+    }
+
+    fs:remove_file(path).unwrap()
+}

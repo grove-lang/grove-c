@@ -1,0 +1,6 @@
+// `super:` is local to lib/, not to the entry source.
+use super:local
+
+pub fun value()-> I32 {
+    return local:value()
+}

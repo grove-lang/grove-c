@@ -1,0 +1,75 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:binary
+//
+// # Binary formatting
+//
+// Defines the `Binary` formatting trait and its integer implementations. It writes an unsigned
+// binary representation into a byte sink and is consumed by the formatting subsystem.
+//
+// # Scope and invariants
+//
+// Formatting is callback-based so this module does not allocate. Implementations must write only
+// the representation requested by the trait contract.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:fmt
+use core:types.SignedInteger
+use core:types.UnsignedInteger
+
+/// Defines the `Binary` trait contract used by `core:binary`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait Binary {
+    /// Writes the binary representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:binary`.
+    fun fmt_binary(self, sink: ([]U8) => ())-> ()
+}
+
+/// Implements `Binary` for `T: UnsignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Binary for T: UnsignedInteger {
+    /// Writes the binary representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:binary`.
+    fun fmt_binary(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 2, "01", sink)
+    }
+}
+
+/// Implements `Binary` for `T: SignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Binary for T: SignedInteger {
+    /// Writes the binary representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:binary`.
+    fun fmt_binary(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 2, "01", sink)
+    }
+}

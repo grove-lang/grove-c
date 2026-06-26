@@ -1,0 +1,154 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:filesystem
+//
+// Target filesystem backend. It owns NUL conversion, openat policy and raw
+// descriptor operations. std:fs keeps handles, public options and errors.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:internal:syscall
+use core:internal:linux
+
+pub fun path_argument(path: String)-> Result<String, String> {
+    var buffer = String:with_capacity(path.len() + 1)?
+    buffer.push_bytes(path.bytes())?
+    buffer.push(0)?
+    return Result:Ok(buffer)
+}
+
+/// Executes an already encoded target open request. Only backend policy code
+/// should call this; public APIs use open_with_policy.
+pub fun open_raw(path: String, flags: I64, mode: I64)-> Result<I32, String> {
+    var encoded = path_argument(path)?
+    var sys = linux:Sysno:get()
+    var fd = syscall:syscall4(sys.openat, -100, encoded.as_ptr() as I64, flags, mode)
+    if fd < 0 {
+        return Result:Err(String:from("open failed"))
+    }
+    return Result:Ok(fd as I32)
+}
+
+/// Converts a platform-neutral file-opening policy into this target's flags,
+/// validates incompatible intent and performs the one raw descriptor request.
+/// This keeps flag encoding, pathname ABI and syscall behavior together.
+pub fun open_with_policy(
+    path: String,
+    read_access: Bool,
+    write_access: Bool,
+    create_missing: Bool,
+    truncate_existing: Bool,
+    append_mode: Bool,
+    permissions: I64,
+)-> Result<I32, String> {
+    if not read_access and not write_access {
+        return Result:Err(String:from("open policy requires read or write access"))
+    }
+    if append_mode and truncate_existing {
+        return Result:Err(String:from("append and truncate cannot be combined"))
+    }
+
+    // Linux openat values are target details. They never escape into std:fs.
+    var flags: I64 = 0
+    if read_access and write_access {
+        flags = 2
+    } else if write_access {
+        flags = 1
+    }
+    if create_missing { flags += 64 }
+    if truncate_existing { flags += 512 }
+    if append_mode { flags += 1024 }
+
+    return open_raw(path, flags, permissions)
+}
+
+pub fun close(fd: I32)-> Result<(), String> {
+    var sys = linux:Sysno:get()
+    var rc = syscall:syscall1(sys.close, fd as I64)
+    if rc < 0 {
+        return Result:Err(String:from("close failed"))
+    }
+    return Result:Ok()
+}
+
+pub fun read(fd: I32, ptr: *U8, len: USize)-> Result<USize, String> {
+    var sys = linux:Sysno:get()
+    var count = syscall:syscall3(sys.read, fd as I64, ptr as I64, len as I64)
+    if count < 0 {
+        return Result:Err(String:from("read failed"))
+    }
+    return Result:Ok(count as USize)
+}
+
+pub fun write(fd: I32, ptr: *U8, len: USize)-> Result<USize, String> {
+    var sys = linux:Sysno:get()
+    var count = syscall:syscall3(sys.write, fd as I64, ptr as I64, len as I64)
+    if count < 0 {
+        return Result:Err(String:from("write failed"))
+    }
+    return Result:Ok(count as USize)
+}
+
+pub fun remove_file(path: String)-> Result<(), String> {
+    var encoded = path_argument(path)?
+    var sys = linux:Sysno:get()
+    var rc = syscall:syscall3(sys.unlinkat, -100, encoded.as_ptr() as I64, 0)
+    if rc < 0 {
+        return Result:Err(String:from("remove failed"))
+    }
+    return Result:Ok()
+}
+
+/// Atomically replaces `to` with `from` when both paths share a filesystem.
+/// The caller owns temporary-path uniqueness and cleanup policy.
+pub fun rename_path(from: String, to: String)-> Result<(), String> {
+    var from_encoded = path_argument(from)?
+    var to_encoded = path_argument(to)?
+    var sys = linux:Sysno:get()
+    var rc = syscall:syscall4(sys.renameat, -100, from_encoded.as_ptr() as I64, -100, to_encoded.as_ptr() as I64)
+    if rc < 0 {
+        return Result:Err(String:from("rename failed"))
+    }
+    return Result:Ok()
+}
+
+pub fun create_dir(path: String, mode: I64)-> Result<(), String> {
+    var encoded = path_argument(path)?
+    var sys = linux:Sysno:get()
+    var rc = syscall:syscall3(sys.mkdirat, -100, encoded.as_ptr() as I64, mode)
+    if rc < 0 {
+        return Result:Err(String:from("mkdir failed"))
+    }
+    return Result:Ok()
+}
+
+/// Opens a directory descriptor for enumeration. The target-specific flag is
+/// kept in the backend so public `std:fs` code never needs Linux constants.
+pub fun open_directory(path: String)-> Result<I32, String> {
+    // O_RDONLY | O_DIRECTORY on Linux/x86_64. O_RDONLY is zero.
+    return open_raw(path, 65536, 0)
+}
+
+/// Reads one packed `linux_dirent64` batch from an already-open directory.
+/// The public layer owns validation and conversion into safe entries.
+pub fun read_directory(fd: I32, buffer: *U8, len: USize)-> Result<USize, String> {
+    var sys = linux:Sysno:get()
+    var count = syscall:syscall3(sys.getdents64, fd as I64, buffer as I64, len as I64)
+    if count < 0 {
+        return Result:Err(String:from("directory read failed"))
+    }
+    return Result:Ok(count as USize)
+}
+
+/// Removes an empty directory without following it through a path traversal.
+pub fun remove_directory(path: String)-> Result<(), String> {
+    var encoded = path_argument(path)?
+    var sys = linux:Sysno:get()
+    // AT_REMOVEDIR is a Linux pathname operation flag and remains target-local.
+    var rc = syscall:syscall3(sys.unlinkat, -100, encoded.as_ptr() as I64, 512)
+    if rc < 0 {
+        return Result:Err(String:from("rmdir failed"))
+    }
+    return Result:Ok()
+}
+

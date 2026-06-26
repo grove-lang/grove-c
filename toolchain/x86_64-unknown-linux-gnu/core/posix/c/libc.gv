@@ -1,0 +1,473 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:posix:c:libc
+//
+// # Private POSIX libc ABI
+//
+// Contains the raw C ABI declarations used by POSIX-backed core-library modules.
+//
+// # Scope and invariants
+//
+// This module is an implementation boundary, not an application-facing API. Values and return
+// conventions follow libc and require platform knowledge.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+// Private POSIX / libc ABI boundary.
+//
+// Nothing in this module is public.  core:env, core:process and core:task are
+// sibling std modules and may use it through Grove's package-internal
+// visibility rule; applications cannot import its declarations.  Keeping the
+// ABI here makes libc an implementation detail rather than a second public
+// standard library.
+
+use core:posix:c:types.Timespec
+
+const EINTR: I32 = 4
+const ENOENT: I32 = 2
+const ENOMEM: I32 = 12
+const EINVAL: I32 = 22
+const ERANGE: I32 = 34
+
+const WNOHANG: I32 = 1
+const SIGKILL: I32 = 9
+
+const STDIN_FILENO: I32 = 0
+const STDOUT_FILENO: I32 = 1
+const STDERR_FILENO: I32 = 2
+const O_RDONLY: I32 = 0
+const F_SETFD: I32 = 2
+const FD_CLOEXEC: I32 = 1
+
+@[abi("C")]
+extern {
+    /// Implements the `errno location` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `*I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    @[link_name("__errno_location")]
+    fun errno_location()-> *I32
+    // Time and scheduler primitives.
+    /// Implements the `nanosleep` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `request`: The requested platform operation or time specification.
+    /// - @param `remaining`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun nanosleep(request: *Timespec, remaining: *Timespec)-> I32
+    /// Implements the `clock nanosleep` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `clock`: A platform clock identifier.
+    /// - @param `flags`: The input values processed by this operation.
+    /// - @param `request`: The requested platform operation or time specification.
+    /// - @param `remaining`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun clock_nanosleep(clock: I32, flags: I32, request: *Timespec, remaining: *Timespec)-> I32
+    /// Sleeps for the requested number of seconds.
+    ///
+    /// # Parameters
+    /// - @param `seconds`: A whole-second component or count.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun sleep(seconds: U32)-> U32
+    /// Implements the `usleep` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `microseconds`: A microsecond count.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun usleep(microseconds: U32)-> I32
+    /// Implements the `sched yield` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun sched_yield()-> I32
+    // Environment and process metadata.
+    /// Returns the byte length of a NUL-terminated C string.
+    ///
+    /// This ABI primitive removes arbitrary scan bounds from core wrappers
+    /// around stable process-owned strings such as argv and getenv results.
+    fun strlen(value: *U8)-> USize
+
+    /// Reads an environment value using getenv-compatible semantics.
+    ///
+    /// # Parameters
+    /// - @param `name`: A name or identifier.
+    ///
+    /// # Returns
+    /// The `*U8` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getenv(name: *U8)-> *U8
+    /// Implements the `setenv` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `name`: A name or identifier.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    /// - @param `replace`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun setenv(name: *U8, value: *U8, replace: I32)-> I32
+    /// Implements the `unsetenv` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `name`: A name or identifier.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun unsetenv(name: *U8)-> I32
+    /// Implements the `clearenv` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun clearenv()-> I32
+    /// Implements the `getcwd` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `buffer`: The caller-provided buffer used for input or output.
+    /// - @param `size`: The size in bytes.
+    ///
+    /// # Returns
+    /// The `*U8` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getcwd(buffer: *U8, size: USize)-> *U8
+    /// Implements the `chdir` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `path`: A filesystem path.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun chdir(path: *U8)-> I32
+    /// Implements the `readlink` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `path`: A filesystem path.
+    /// - @param `buffer`: The caller-provided buffer used for input or output.
+    /// - @param `size`: The size in bytes.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun readlink(path: *U8, buffer: *U8, size: USize)-> I64
+    /// Implements the `getpid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getpid()-> I32
+    /// Implements the `getppid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getppid()-> I32
+    /// Implements the `getuid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getuid()-> U32
+    /// Implements the `geteuid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun geteuid()-> U32
+    /// Implements the `getgid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getgid()-> U32
+    /// Implements the `getegid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun getegid()-> U32
+    /// Implements the `gethostname` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `name`: A name or identifier.
+    /// - @param `len`: The requested logical length.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun gethostname(name: *U8, len: USize)-> I32
+    // File descriptors used for /proc snapshots and stream plumbing.
+    /// Opens the requested filesystem path according to this API.
+    ///
+    /// # Parameters
+    /// - @param `path`: A filesystem path.
+    /// - @param `flags`: The input values processed by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun open(path: *U8, flags: I32)-> I32
+    /// Reads bytes from the selected input destination into the supplied buffer.
+    ///
+    /// # Parameters
+    /// - @param `fd`: The input used by this operation.
+    /// - @param `buffer`: The caller-provided buffer used for input or output.
+    /// - @param `len`: The requested logical length.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun read(fd: I32, buffer: *U8, len: USize)-> I64
+    /// Writes bytes or text to the selected output destination.
+    ///
+    /// # Parameters
+    /// - @param `fd`: The input used by this operation.
+    /// - @param `buffer`: The caller-provided buffer used for input or output.
+    /// - @param `len`: The requested logical length.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun write(fd: I32, buffer: *U8, len: USize)-> I64
+    /// Implements the `close` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `fd`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun close(fd: I32)-> I32
+    /// Implements the `pipe` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `fds`: The input values processed by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun pipe(fds: *I32)-> I32
+    /// Implements the `dup2` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `from`: The input used by this operation.
+    /// - @param `to`: The interpolation target value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun dup2(from: I32, to: I32)-> I32
+    /// Implements the `fcntl` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `fd`: The input used by this operation.
+    /// - @param `command`: The input used by this operation.
+    /// - @param `argument`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun fcntl(fd: I32, command: I32, argument: I32)-> I32
+    // Process primitives. execvp does PATH lookup and does not invoke a shell.
+    /// Implements the `fork` operation used by `core:posix:c:libc`.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun fork()-> I32
+    /// Implements the `execvp` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `program`: The program path or name to execute.
+    /// - @param `argv`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun execvp(program: *U8, argv: **U8)-> I32
+    /// Implements the `waitpid` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `pid`: The input used by this operation.
+    /// - @param `status`: The input values processed by this operation.
+    /// - @param `options`: The input values processed by this operation.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun waitpid(pid: I32, status: *I32, options: I32)-> I32
+    /// Sends the default termination signal to the child process.
+    ///
+    /// # Parameters
+    /// - @param `pid`: The input used by this operation.
+    /// - @param `signal`: The operating-system signal number.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    fun kill(pid: I32, signal: I32)-> I32
+
+    /// Implements the `child exit` operation used by `core:posix:c:libc`.
+    ///
+    /// # Parameters
+    /// - @param `code`: An operating-system or process exit code.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:posix:c:libc`.
+    @[link_name("_exit")]
+    fun child_exit(code: I32)-> ()
+}
+
+/// Implements the `errno` operation used by `core:posix:c:libc`.
+///
+/// # Returns
+/// The `I32` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:posix:c:libc`.
+fun errno()-> I32 {
+    return *errno_location()
+}

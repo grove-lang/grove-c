@@ -1,0 +1,6 @@
+use std:rng
+
+fun main() {
+    var generator = rng:Rng:seed(42)
+    println("die roll: {}", generator.range_i32(1, 7))
+}

@@ -1,0 +1,13 @@
+// This fixture imports every public module that routes through a selected
+// platform backend. `grove check` must resolve their internal qualified calls
+// before code generation; an unresolved backend alias regresses as E272.
+use std:env
+use std:fs
+use std:process
+use std:rng
+use std:task
+use std:time
+
+fun main() {
+    println("backend binding contract")
+}

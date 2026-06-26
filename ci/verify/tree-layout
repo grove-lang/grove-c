@@ -1,0 +1,100 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+#
+require 'find'
+require 'pathname'
+load File.join(__dir__, '..', 'lib', 'common')
+
+root = GroveCI::ROOT
+
+def fail_layout!(message)
+  warn "ci/verify/tree-layout: #{message}"
+  exit 1
+end
+
+# Ruby commands are extensionless so the documented UX is `./install` rather
+# than `ruby install.rb`.  dependencies.sh is intentionally the sole shell
+# program because it must work before Ruby is installed.
+required_executables = %w[
+  dependencies.sh bootstrap install
+  build-scripts/make build-scripts/ninja
+  scripts/extension-install scripts/release-check scripts/source-archive
+  ci/run ci/build/make ci/build/ninja ci/smoke/compiler ci/install/prefix
+  ci/lsp/stdio ci/lsp/warning-policy ci/verify/tree-layout ci/verify/vendored-llvm ci/verify/repository-contract ci/verify/public-api-boundary
+]
+required_executables.each do |relative|
+  path = root.join(relative)
+  fail_layout!("missing executable: #{relative}") unless path.file? && path.executable?
+end
+
+forbidden = %w[
+  bootstrap.sh install.sh bootstrap.rb install.rb
+  scripts/check-tree scripts/smoke scripts/check-tree.py scripts/smoke.py
+  scripts/extension-install.rb build-scripts/make.rb build-scripts/ninja.rb
+]
+forbidden.each do |relative|
+  fail_layout!("unsupported path must not exist: #{relative}") if root.join(relative).exist?
+end
+
+%w[beam docs/beam.md ci/smoke/beam].each do |relative|
+  fail_layout!("external Beam path must not exist: #{relative}") if root.join(relative).exist?
+end
+
+registry_path = root.join('toolchain/DEFAULT.conf')
+fail_layout!('missing DEFAULT.conf') unless registry_path.file?
+registry = {}
+registry_path.each_line do |raw|
+  line = raw.split('#', 2).first.strip
+  next if line.empty?
+  key, value = line.split('=', 2)
+  fail_layout!("invalid registry line: #{raw.strip}") unless key && value
+  registry[key.strip] = value.strip.delete_prefix('"').delete_suffix('"')
+end
+fail_layout!("registry default must select x86_64-unknown-linux-gnu, got #{registry['default'].inspect}") unless registry['default'] == 'x86_64-unknown-linux-gnu'
+fail_layout!('legacy compact toolchain profile must not exist') if root.join('toolchain/x86_64').exist?
+
+manifest_path = root.join('toolchain/x86_64-unknown-linux-gnu/core/CORE-MANIFEST.conf')
+fail_layout!('missing CORE-MANIFEST.conf') unless manifest_path.file?
+manifest = {}
+manifest_path.each_line do |raw|
+  line = raw.split('#', 2).first.strip
+  next if line.empty?
+  key, value = line.split('=', 2)
+  fail_layout!("invalid manifest line: #{raw.strip}") unless key && value
+  manifest[key.strip] = value.strip.delete_prefix('"').delete_suffix('"')
+end
+expected = {
+  'format' => '1',
+  'name' => 'x86_64-unknown-linux-gnu',
+  'version' => '1.0.0 Beta',
+  'target' => 'x86_64-unknown-linux-gnu',
+  'prelude' => 'prelude.gv',
+  'std' => 'std',
+  'targets' => '../../../targets',
+  'cache' => '../../../.cache'
+}
+expected.each do |key, value|
+  fail_layout!("manifest field #{key.inspect}: expected #{value.inspect}, got #{manifest[key].inspect}") unless manifest[key] == value
+end
+fail_layout!('manifest prelude is absent') unless manifest_path.dirname.join(manifest.fetch('prelude')).file?
+fail_layout!('manifest std directory is absent') unless manifest_path.dirname.join(manifest.fetch('std')).directory?
+%w[utf8.gv hash.gv json.gv].each do |module_name|
+  fail_layout!("missing standard module: #{module_name}") unless manifest_path.dirname.join(manifest.fetch('std'), module_name).file?
+end
+
+# Scripts are not allowed to hide CI runs.  The build helpers configure and
+# compile only; ci/run composes all build, installation, LSP and package tests.
+%w[bootstrap install build-scripts/common build-scripts/make build-scripts/ninja].each do |relative|
+  text = root.join(relative).read
+  fail_layout!("#{relative} must not invoke the old scripts/smoke helper") if text.include?('scripts/smoke')
+  fail_layout!("#{relative} must not invoke the old scripts/check-tree helper") if text.include?('scripts/check-tree')
+end
+
+# The extension client must use actual CRLF bytes for LSP framing.  Escaped
+# backslashes here would produce a literal "\\r\\n" sequence and prevent every
+# request from reaching the server.
+framing = root.join('extensions/vscode-grove/src/lsp/framing.js').read
+fail_layout!('extension framing must encode CRLF headers') unless framing.include?("Content-Length: ${body.length}\\r\\n\\r\\n")
+fail_layout!('extension framing still contains literal backslash CRLF') if framing.include?("Content-Length: ${body.length}\\\\r\\\\n")
+
+puts 'ci/verify/tree-layout: ok'

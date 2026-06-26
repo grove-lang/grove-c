@@ -1,0 +1,62 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:saturating_sub
+//
+// # Saturating subtraction
+//
+// Defines saturating subtraction for unsigned integers.
+//
+// # Scope and invariants
+//
+// When the right operand exceeds the left operand, subtraction produces zero rather than wrapping.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:types.UnsignedInteger
+
+/// Defines the `SaturatingSub` trait contract used by `core:saturating_sub`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait SaturatingSub {
+    /// Subtracts the supplied value and clamps unsigned underflow at zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:saturating_sub`.
+    fun saturating_sub(self, rhs: Self)-> Self
+}
+
+/// Implements `SaturatingSub` for `T: UnsignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl SaturatingSub for T: UnsignedInteger {
+    /// Subtracts the supplied value and clamps unsigned underflow at zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:saturating_sub`.
+    fun saturating_sub(self: T, rhs: T)-> T {
+        if rhs > self {
+            return 0 as T
+        }
+        return self - rhs
+    }
+}

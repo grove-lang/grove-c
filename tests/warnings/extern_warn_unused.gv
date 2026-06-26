@@ -1,0 +1,17 @@
+@[abi("C")]
+@[warn(unused)]
+extern {
+    pub fun gllvm_string_dispose(value: *U8) -> ()
+    pub fun gllvm_version(major: *U32, minor: *U32, patch: *U32) -> ()
+}
+
+@[warn(unused)]
+@[warn(unreachable)]
+fun local_policy(value: I32) -> () {
+    var intentionally_unused = value
+    return
+    var after_return = 0
+}
+
+fun main() -> () {
+}

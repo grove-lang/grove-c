@@ -1,0 +1,18 @@
+@deprecated("compatibility marker")
+@warning("intentional diagnostic")
+fun annotated() -> () {}
+
+fun main() -> () {
+    @[warn(unused)]
+    var local_value: I32 = 0
+
+    @[warn(deprecated, annotated)] {
+        annotated()
+    }
+
+    @[warn(unused, unreachable)] {
+        var unused_value: I32 = 1
+        return
+        var unreachable_value: I32 = 2
+    }
+}

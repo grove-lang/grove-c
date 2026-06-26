@@ -1,0 +1,48 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'optparse'
+load File.join(__dir__, 'lib', 'common')
+
+options = { extension: true }
+OptionParser.new do |parser|
+  parser.banner = 'Usage: ./ci/run [--skip-extension]'
+  parser.on('--skip-extension', 'skip VS Code packaging validation') { options[:extension] = false }
+  parser.on('-h', '--help', 'print this help') { puts parser; exit 0 }
+  parser.parse!
+  abort "ci/run: unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
+end
+
+def contract!(*path)
+  GroveCI.run!([GroveCI::ROOT.join('ci', *path).to_s])
+end
+
+contract!('verify', 'tree-layout')
+contract!('verify', 'vendored-llvm')
+contract!('verify', 'repository-contract')
+contract!('verify', 'public-api-boundary')
+GroveCI.run!([GroveCI::ROOT.join('scripts', 'release-check').to_s])
+
+contract!('lsp', 'lazy-workspace-index')
+
+contract!('build', 'make')
+GroveCI.run!([GroveCI::ROOT.join('ci', 'smoke', 'compiler').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'smoke', 'no-target-warning').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'install', 'prefix').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'install', 'fhs-layout').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'stdio').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'completion-flow').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'warning-policy').to_s, '--build-dir', 'build/ci/make'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'manifest-layout').to_s, '--build-dir', 'build/ci/make'])
+
+contract!('build', 'ninja')
+GroveCI.run!([GroveCI::ROOT.join('ci', 'smoke', 'compiler').to_s, '--build-dir', 'build/ci/ninja'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'smoke', 'no-target-warning').to_s, '--build-dir', 'build/ci/ninja'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'stdio').to_s, '--build-dir', 'build/ci/ninja'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'completion-flow').to_s, '--build-dir', 'build/ci/ninja'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'warning-policy').to_s, '--build-dir', 'build/ci/ninja'])
+GroveCI.run!([GroveCI::ROOT.join('ci', 'lsp', 'manifest-layout').to_s, '--build-dir', 'build/ci/ninja'])
+
+contract!('extension', 'vscode') if options[:extension]
+puts 'ci/run: ok'

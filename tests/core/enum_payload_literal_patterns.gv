@@ -1,0 +1,12 @@
+/// Scalar values in enum payload patterns are value comparisons, not binding
+/// names. This deliberately uses an integer inside Option so every enum and
+/// every scalar type travel through the same type-directed payload matcher.
+fun main()-> I32 {
+    var selected: Option<U8> = Option:Some(123)
+
+    match selected {
+        Option:Some(123) => { return 0 },
+        Option:Some(_) => { return 1 },
+        Option:None() => { return 2 },
+    }
+}

@@ -1,0 +1,243 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:builtins:mem
+//
+// # Raw memory intrinsics
+//
+// Exposes allocation and byte-memory compiler intrinsics plus small aliases such as `zero`, `copy`,
+// and `move`.
+//
+// # Scope and invariants
+//
+// All operations are raw. The caller is responsible for valid allocations, non-overlapping ranges
+// where required, alignment, object lifetime, and freeing exactly once.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+// Low-level memory builtins for Grove user code.
+// These declarations are explicit compiler intrinsics lowered by the backend.
+// They are intentionally raw: callers own lifetime, size, and alignment rules.
+
+/// Allocates raw uninitialized bytes.
+///
+/// # Parameters
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.malloc")]
+pub fun malloc(size: USize)-> *U8
+
+/// Releases backing storage owned by this value or raw allocation.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.free")]
+pub fun free(ptr: *U8)-> ()
+
+/// Resizes or relocates a raw allocation.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.realloc")]
+pub fun realloc(ptr: *U8, size: USize)-> *U8
+
+/// Copies bytes between raw memory ranges.
+///
+/// # Parameters
+/// - @param `dst`: The destination buffer, pointer, or collection.
+/// - @param `src`: The source buffer, pointer, or collection.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.memcpy")]
+pub fun memcpy(dst: *U8, src: *U8, size: USize)-> *U8
+
+/// Moves bytes between potentially overlapping raw memory ranges.
+///
+/// # Parameters
+/// - @param `dst`: The destination buffer, pointer, or collection.
+/// - @param `src`: The source buffer, pointer, or collection.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.memmove")]
+pub fun memmove(dst: *U8, src: *U8, size: USize)-> *U8
+
+/// Fills a raw memory range with one byte value.
+///
+/// # Parameters
+/// - @param `dst`: The destination buffer, pointer, or collection.
+/// - @param `byte`: The input used by this operation.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.memset")]
+pub fun memset(dst: *U8, byte: I32, size: USize)-> *U8
+
+/// Compares raw memory ranges byte by byte.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `I32` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+@[intrinsic("grove.mem.memcmp")]
+pub fun memcmp(a: *U8, b: *U8, size: USize)-> I32
+
+/// Creates or returns the zero value for this API.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun zero(ptr: *U8, size: USize)-> *U8 {
+    return memset(ptr, 0, size)
+}
+
+/// Sets a value in the current configuration or environment context.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `byte`: The input used by this operation.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun set(ptr: *U8, byte: U8, size: USize)-> *U8 {
+    return memset(ptr, byte as I32, size)
+}
+
+/// Copies bytes or values according to this module’s copy behavior.
+///
+/// # Parameters
+/// - @param `dst`: The destination buffer, pointer, or collection.
+/// - @param `src`: The source buffer, pointer, or collection.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun copy(dst: *U8, src: *U8, size: USize)-> *U8 {
+    return memcpy(dst, src, size)
+}
+
+/// Moves bytes between potentially overlapping raw ranges.
+///
+/// # Parameters
+/// - @param `dst`: The destination buffer, pointer, or collection.
+/// - @param `src`: The source buffer, pointer, or collection.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun move(dst: *U8, src: *U8, size: USize)-> *U8 {
+    return memmove(dst, src, size)
+}
+
+/// Compares the supplied values or ranges for equality.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun equals(a: *U8, b: *U8, size: USize)-> Bool {
+    return memcmp(a, b, size) == 0
+}
+
+/// Allocates raw bytes and initializes them to zero.
+///
+/// # Parameters
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+pub fun alloc_zeroed(size: USize)-> *U8 {
+    var ptr = malloc(size)
+    if ptr as USize != 0 {
+        zero(ptr, size)
+    }
+    return ptr
+}
+
+/// Resizes the supplied raw allocation to the requested size.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `old_size`: The input used by this operation.
+/// - @param `new_size`: The input used by this operation.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun grow(ptr: *U8, old_size: USize, new_size: USize)-> *U8 {
+    return realloc(ptr, new_size)
+}

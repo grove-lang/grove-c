@@ -1,0 +1,124 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:linux
+//
+// # Linux ABI constants
+//
+// Exposes the Linux syscall-number, standard-file-descriptor, and memory-map constants used
+// internally by core I/O and memory code.
+//
+// # Scope and invariants
+//
+// This is a platform-specific implementation layer. Values are ABI constants, not a portable
+// application API.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+/* Linux syscall results return `-errno` on failure. Keep errno values in the
+   Linux layer rather than teaching the compiler syscall details. */
+pub const EINTR: I64 = 4
+
+/// Defines the `Sysno` data type used by `core:internal:linux`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Sysno {
+    pub read: I64,
+    pub write: I64,
+    pub exit: I64,
+    pub mmap: I64,
+    pub munmap: I64,
+    pub openat: I64,
+    pub close: I64,
+    pub getrandom: I64,
+    pub clock_gettime: I64,
+    pub getpid: I64,
+    pub gettid: I64,
+    pub unlinkat: I64,
+    pub mkdirat: I64,
+    pub renameat: I64,
+    pub nanosleep: I64,
+    pub sched_yield: I64,
+    pub getdents64: I64,
+
+    /// Returns the value at a zero-based index when the index is in bounds.
+    ///
+    /// # Returns
+    /// The `Sysno` value produced by this operation.
+    pub fun get()-> Sysno {
+        return Sysno {
+            read: 0,
+            write: 1,
+            exit: 60,
+            mmap: 9,
+            munmap: 11,
+            openat: 257,
+            close: 3,
+            getrandom: 318,
+            clock_gettime: 228,
+            getpid: 39,
+            gettid: 186,
+            unlinkat: 263,
+            mkdirat: 258,
+            renameat: 264,
+            nanosleep: 35,
+            sched_yield: 24,
+            getdents64: 217,
+        }
+    }
+}
+
+/// Defines the `Fd` data type used by `core:internal:linux`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Fd {
+    pub stdin: I32,
+    pub stdout: I32,
+    pub stderr: I32,
+
+    /// Returns the value at a zero-based index when the index is in bounds.
+    ///
+    /// # Returns
+    /// The `Fd` value produced by this operation.
+    pub fun get()-> Fd {
+        return Fd {
+            stdin: 0,
+            stdout: 1,
+            stderr: 2,
+        }
+    }
+}
+
+/// Defines the `Mmap` data type used by `core:internal:linux`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Mmap {
+    pub prot_read: I64,
+    pub prot_write: I64,
+    pub private: I64,
+    pub anonymous: I64,
+    pub failed: I64,
+
+    /// Returns the value at a zero-based index when the index is in bounds.
+    ///
+    /// # Returns
+    /// The `Mmap` value produced by this operation.
+    pub fun get()-> Mmap {
+        return Mmap {
+            prot_read: 1,
+            prot_write: 2,
+            private: 2,
+            anonymous: 32,
+            failed: -1,
+        }
+    }
+}

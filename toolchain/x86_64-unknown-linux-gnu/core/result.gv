@@ -1,0 +1,210 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:result
+//
+// # Fallible results
+//
+// Defines `Result<T, E>`, which represents either a successful value (`Ok`) or an error (`Err`),
+// plus inspection and extraction helpers.
+//
+// # Scope and invariants
+//
+// Prefer pattern matching for recoverable failures. `unwrap` is for invariants and terminates
+// control flow when an error is present.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:option
+use core:try.{ControlFlow, Try, FromResidual}
+use core:internal:backend:streams as io
+
+/// A value that is either successful (`Ok`) or erroneous (`Err`).
+///
+/// # Enumeration
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub enum Result<T, E> {
+    /// The `Ok` case represented by this enumeration.
+    Ok(T),
+
+    /// The `Err` case represented by this enumeration.
+    Err(E),
+
+    /// Returns true when this result is successful.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_ok(self)-> Bool {
+        match self {
+            Result:Ok(_) => {
+                return true
+            },
+            Result:Err(_) => {
+                return false
+            },
+        }
+    }
+
+    /// Returns true when this result stores an error.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_err(self)-> Bool {
+        return not self.is_ok()
+    }
+
+    /// Extracts the successful or present value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The extracted `T` value.
+    ///
+    /// # Panics
+    /// Terminates through Grove panic behavior when the required value is absent or erroneous.
+    pub fun unwrap(self)-> T {
+        match self {
+            Result:Ok(value) => {
+                return value
+            },
+            Result:Err(_) => {
+                io:terminate(1)
+            },
+        }
+    }
+
+    /// Extracts the value or returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    pub fun unwrap_or(self, fallback: T)-> T {
+        match self {
+            Result:Ok(value) => {
+                return value
+            },
+            Result:Err(_) => {
+                return fallback
+            },
+        }
+    }
+
+    /// Extracts the value or returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    pub fun value_or(self, fallback: T)-> T {
+        return self.unwrap_or(fallback)
+    }
+
+    /// Converts a successful result into an optional value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun ok(self)-> Option<T> {
+        match self {
+            Result:Ok(value) => {
+                return Option:Some(value)
+            },
+            Result:Err(_) => {
+                return Option:None()
+            },
+        }
+    }
+
+    /// Converts an error result into an optional error value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<E>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun err(self)-> Option<E> {
+        match self {
+            Result:Ok(_) => {
+                return Option:None()
+            },
+            Result:Err(err) => {
+                return Option:Some(err)
+            },
+        }
+    }
+
+    /// Returns this value when available, otherwise returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// A `Result<T, E>` value describing either the successful operation result or a reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun or(self, fallback: Result<T, E>)-> Result<T, E> {
+        match self {
+            Result:Ok(value) => {
+                return Result:Ok(value)
+            },
+            Result:Err(_) => {
+                return fallback
+            },
+        }
+    }
+}
+
+/// The residual carried by `Result` when a `?` expression exits early.
+pub enum ResultResidual<E> {
+    Err(E),
+}
+
+pub impl<T, E> Try for Result<T, E> {
+    type Output = T
+    type Residual = ResultResidual<E>
+
+    fun branch(self)-> ControlFlow<ResultResidual<E>, T> {
+        match self {
+            Result:Ok(value) => {
+                return ControlFlow:Continue(value)
+            },
+            Result:Err(error) => {
+                return ControlFlow:Break(ResultResidual:Err(error))
+            },
+        }
+    }
+}
+
+pub impl<T, E> FromResidual<ResultResidual<E>> for Result<T, E> {
+    fun from_residual(residual: ResultResidual<E>)-> Result<T, E> {
+        match residual {
+            ResultResidual:Err(error) => {
+                return Result:Err(error)
+            },
+        }
+    }
+}

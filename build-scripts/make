@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Configure and compile Grove with CMake's Unix Makefiles generator.
+#
+# This is the implementation behind ./bootstrap. Keeping it in build-scripts/
+# makes the generator choice explicit while preserving the short public command.
+# It only configures and builds the selected directory; it never installs files.
+
+load File.join(__dir__, 'common')
+
+GroveBuild.run_build_program!(
+  program: 'build-scripts/make',
+  generator: 'Unix Makefiles',
+  generator_command: 'make',
+  default_build_dir: 'build'
+)

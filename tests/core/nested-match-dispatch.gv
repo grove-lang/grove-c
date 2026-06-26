@@ -1,0 +1,13 @@
+enum Flow { Normal, Return(I32) }
+enum Packet { Ok(Flow) }
+
+fun main()-> I32 {
+    var state = Packet:Ok(Flow:Return(7))
+    var outcome = 0
+    match state {
+        Packet:Ok(Flow:Normal()) => { outcome = 1 },
+        Packet:Ok(Flow:Return(value)) => { outcome = value },
+    }
+    if outcome == 7 { return 0 }
+    return 1
+}

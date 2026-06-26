@@ -1,0 +1,149 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:arena
+//
+// Resettable bump arena for compiler-owned short-lived allocations.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:mem
+use core:result.Result
+use core:string.String
+use core:vec.Vec
+use std:types
+
+pub struct ArenaBlock {
+    ptr: *U8,
+    cap: USize,
+    used: USize,
+}
+
+/// A resettable arena made of geometrically growing raw blocks.
+///
+/// It returns untyped byte storage. Typed placement and alignment decisions stay
+/// explicit at the call site; this module adds no allocation builtin.
+pub struct Arena {
+    blocks: Vec<ArenaBlock>,
+    next_capacity: USize,
+
+    pub fun new()-> Arena {
+        var one: USize = 1
+        return Arena { blocks: Vec<ArenaBlock>:new(), next_capacity: one }
+    }
+
+    pub fun block_count(self)-> USize {
+        return self.blocks.len()
+    }
+
+    pub fun allocated_bytes(self)-> USize {
+        var total: USize = 0
+        for i in 0..self.blocks.len() {
+            if i < self.blocks.len() {
+                total += self.blocks.ptr[i].cap
+            }
+        }
+        return total
+    }
+
+    pub fun reset(&self)-> () {
+        for i in 0..self.blocks.len() {
+            if i < self.blocks.len() {
+                self.blocks.ptr[i].used = 0
+            }
+        }
+    }
+
+    pub fun free(&self)-> () {
+        for i in 0..self.blocks.len() {
+            if i < self.blocks.len() {
+                if self.blocks.ptr[i].ptr as USize != 0 {
+                    mem:free(self.blocks.ptr[i].ptr)
+                }
+            }
+        }
+        self.blocks.clear()
+        var one: USize = 1
+        self.next_capacity = one
+    }
+
+    pub fun alloc(&self, size: USize, alignment: USize)-> Result<*U8, String> {
+        if alignment == 0 or (alignment & (alignment - 1)) != 0 {
+            return Result:Err(String:from("Arena alignment must be a power of two"))
+        }
+        if size == 0 {
+            return Result:Ok(0 as *U8)
+        }
+
+        if self.blocks.len() != 0 {
+            var one: USize = 1
+            var index: USize = self.blocks.len() - one
+            match self.allocate_from(index, size, alignment) {
+                Result:Ok(ptr) => { return Result:Ok(ptr) },
+                Result:Err(_) => {},
+            }
+        }
+
+        var index = self.add_block(size, alignment)?
+        return self.allocate_from(index, size, alignment)
+    }
+
+    fun allocate_from(&self, index: USize, size: USize, alignment: USize)-> Result<*U8, String> {
+        var zero: USize = 0
+        var block = self.blocks.ptr[index]
+        var aligned: USize = block.used
+        var remainder: USize = aligned % alignment
+        if remainder != zero {
+            aligned += alignment - remainder
+        }
+        if aligned < block.used or aligned > block.cap or size > block.cap - aligned {
+            return Result:Err(String:from("Arena block is full"))
+        }
+        var ptr = (block.ptr as USize + aligned) as *U8
+        self.blocks.ptr[index].used = aligned + size
+        return Result:Ok(ptr)
+    }
+
+    fun add_block(&self, size: USize, alignment: USize)-> Result<USize, String> {
+        var zero: USize = 0
+        var one: USize = 1
+        var two: USize = 2
+        var padding: USize = alignment - one
+        var required: USize = size + padding
+        if required < size {
+            return Result:Err(String:from("Arena allocation size overflow"))
+        }
+        var capacity: USize = self.next_capacity
+        if capacity == zero {
+            capacity = one
+        }
+        for _ in 0..(types:size_of<USize>() * 8) {
+            if capacity < required {
+                var doubled: USize = capacity * two
+                if doubled < capacity {
+                    capacity = required
+                } else {
+                    capacity = doubled
+                }
+            }
+        }
+        if capacity < required {
+            return Result:Err(String:from("Arena capacity overflow"))
+        }
+        var ptr = mem:malloc(capacity)
+        if ptr as USize == 0 {
+            return Result:Err(String:from("Arena allocation failed"))
+        }
+        match self.blocks.push(ArenaBlock { ptr: ptr, cap: capacity, used: 0 }) {
+            Result:Ok() => {},
+            Result:Err(error) => {
+                mem:free(ptr)
+                return Result:Err(error)
+            },
+        }
+        var next: USize = capacity * two
+        if next < capacity {
+            self.next_capacity = capacity
+        } else {
+            self.next_capacity = next
+        }
+        return Result:Ok(self.blocks.len() - one)
+    }
+}

@@ -1,0 +1,118 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:task
+//
+// # Portable tasks
+//
+// Provides sleeping and scheduler-yield helpers while hiding the current POSIX implementation
+// behind a stable core-library API.
+//
+// # Scope and invariants
+//
+// Sleep duration APIs return errors from the underlying operating system.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+// Portable task-facing sleep API. Target-specific task details live behind the internal backend.
+
+use core:result
+use core:string
+use std:time.Duration
+use core:internal:backend:scheduler as task
+
+/// Suspends the current task for the supplied duration.
+///
+/// # Parameters
+/// - @param `duration`: The requested duration.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun sleep_duration(duration: Duration)-> Result<(), String> {
+    return task:sleep_duration(duration)
+}
+
+/// Sleeps for the requested number of seconds.
+///
+/// # Parameters
+/// - @param `seconds`: A whole-second component or count.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun sleep(seconds: U64)-> Result<(), String> {
+    return sleep_duration(Duration:from_secs(seconds as I64))
+}
+
+/// Suspends the current task for the requested millisecond count.
+///
+/// # Parameters
+/// - @param `milliseconds`: A millisecond count.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun sleep_millis(milliseconds: U64)-> Result<(), String> {
+    return sleep_duration(Duration:from_millis(milliseconds as I64))
+}
+
+/// Suspends the current task for the requested microsecond count.
+///
+/// # Parameters
+/// - @param `microseconds`: A microsecond count.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun sleep_micros(microseconds: U64)-> Result<(), String> {
+    return sleep_duration(Duration:from_micros(microseconds as I64))
+}
+
+/// Suspends the current task for the requested nanosecond count.
+///
+/// # Parameters
+/// - @param `nanoseconds`: A nanosecond component or count.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun sleep_nanos(nanoseconds: U64)-> Result<(), String> {
+    return sleep_duration(Duration:from_nanos(nanoseconds as I64))
+}
+
+/// Yields the current task’s execution opportunity to the scheduler.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun yield_now()-> Result<(), String> {
+    return task:yield_now()
+}

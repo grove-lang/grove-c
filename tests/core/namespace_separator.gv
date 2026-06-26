@@ -1,0 +1,11 @@
+use core:io
+use core:string.String
+
+fun main()-> I32 {
+    var text = String:from("field access remains valid")
+    if text.equals(String:from("field access remains valid")) {
+        io:println("field access remains valid")
+    }
+    io:println("namespace access uses colon")
+    return 0
+}

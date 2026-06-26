@@ -1,0 +1,1265 @@
+///////////////////////////////////////////////////////////////////////////////
+// std:toml
+//
+// TOML 1.0 document parsing, structured values, source diagnostics and
+// deterministic writing. This module is data-only: it has no compiler,
+// workspace or build-tool coupling.
+///////////////////////////////////////////////////////////////////////////////
+
+use std:text.StringBuilder
+use std:date
+use std:fs
+
+pub enum TomlNodeKind {
+    KeyValue,
+    Table,
+    ArrayTable,
+}
+
+pub enum TomlValueKind {
+    String,
+    Integer,
+    Float,
+    Boolean,
+    OffsetDateTime,
+    LocalDateTime,
+    LocalDate,
+    LocalTime,
+    Array,
+    InlineTable,
+}
+
+pub enum TomlErrorKind {
+    UnexpectedEof,
+    UnexpectedToken,
+    InvalidKey,
+    DuplicateKey,
+    DuplicateTable,
+    InvalidString,
+    InvalidEscape,
+    InvalidNumber,
+    InvalidDateTime,
+    InvalidArray,
+    InvalidInlineTable,
+    Allocation,
+    Io,
+}
+
+pub struct TomlError {
+    pub kind: TomlErrorKind,
+    pub message: String,
+    pub offset: USize,
+    pub line: USize,
+    pub column: USize,
+}
+
+pub struct TomlKey {
+    pub parts: Vec<String>,
+
+    pub fun new()-> TomlKey {
+        return TomlKey { parts: Vec<String>:new() }
+    }
+
+    pub fun len(self)-> USize {
+        return self.parts.len()
+    }
+
+    pub fun is_empty(self)-> Bool {
+        return self.parts.is_empty()
+    }
+
+    pub fun part(self, index: USize)-> Option<String> {
+        return self.parts.get(index)
+    }
+
+    pub fun equals(self, other: TomlKey)-> Bool {
+        if self.parts.len() != other.parts.len() {
+            return false
+        }
+        for index in 0..self.parts.len() {
+            if not self.parts.at(index).equals(other.parts.at(index)) {
+                return false
+            }
+        }
+        return true
+    }
+
+    pub fun dotted(self)-> Result<String, TomlError> {
+        var out = StringBuilder:new()
+        for index in 0..self.parts.len() {
+            if index != 0 {
+                writer_text(out, String:from("."))?
+            }
+            writer_text(out, self.parts.at(index))?
+        }
+        return Result:Ok(out.finish())
+    }
+}
+
+pub struct TomlOffsetDateTime {
+    pub local: date:DateTime,
+    pub offset_minutes: I32,
+}
+
+pub struct TomlArray {
+    pub values: Vec<TomlValue>,
+
+    pub fun new()-> TomlArray {
+        return TomlArray { values: Vec<TomlValue>:new() }
+    }
+
+    pub fun len(self)-> USize {
+        return self.values.len()
+    }
+
+    pub fun get(self, index: USize)-> Option<TomlValue> {
+        return self.values.get(index)
+    }
+
+    pub fun push(&self, value: TomlValue)-> Result<(), TomlError> {
+        return toml_push(self.values, value)
+    }
+}
+
+pub struct TomlInlineEntry {
+    pub key: TomlKey,
+    pub value: TomlValue,
+}
+
+pub struct TomlInlineTable {
+    pub entries: Vec<TomlInlineEntry>,
+
+    pub fun new()-> TomlInlineTable {
+        return TomlInlineTable { entries: Vec<TomlInlineEntry>:new() }
+    }
+
+    pub fun len(self)-> USize {
+        return self.entries.len()
+    }
+
+    pub fun get(self, key: TomlKey)-> Option<TomlValue> {
+        for index in 0..self.entries.len() {
+            var entry = self.entries.at(index)
+            if entry.key.equals(key) {
+                return Option:Some(entry.value)
+            }
+        }
+        return Option:None()
+    }
+
+    pub fun insert(&self, key: TomlKey, value: TomlValue)-> Result<(), TomlError> {
+        for index in 0..self.entries.len() {
+            if self.entries.at(index).key.equals(key) {
+                return Result:Err(toml_error(TomlErrorKind:DuplicateKey(), String:from("duplicate inline table key"), 0, 0, 0))
+            }
+        }
+        return toml_push(self.entries, TomlInlineEntry { key: key, value: value })
+    }
+}
+
+pub enum TomlValue {
+    String(String),
+    Integer(I64),
+    Float(F64),
+    Boolean(Bool),
+    OffsetDateTime(TomlOffsetDateTime),
+    LocalDateTime(date:DateTime),
+    LocalDate(date:Date),
+    LocalTime(date:ClockTime),
+    Array(TomlArray),
+    InlineTable(TomlInlineTable),
+}
+
+pub struct TomlNode {
+    pub kind: TomlNodeKind,
+    pub key: TomlKey,
+    pub value: Option<TomlValue>,
+    pub scope: USize,
+    pub offset: USize,
+    pub line: USize,
+    pub column: USize,
+}
+
+pub struct TomlDocument {
+    pub nodes: Vec<TomlNode>,
+
+    pub fun new()-> TomlDocument {
+        return TomlDocument { nodes: Vec<TomlNode>:new() }
+    }
+
+    pub fun len(self)-> USize {
+        return self.nodes.len()
+    }
+
+    pub fun node(self, index: USize)-> Option<TomlNode> {
+        return self.nodes.get(index)
+    }
+
+    pub fun get(self, key: TomlKey)-> Option<TomlValue> {
+        for index in 0..self.nodes.len() {
+            var node = self.nodes.at(index)
+            if node.kind == TomlNodeKind:KeyValue() and node.key.equals(key) {
+                match node.value {
+                    Option:Some(value) => { return Option:Some(value) },
+                    Option:None() => {},
+                }
+            }
+        }
+        return Option:None()
+    }
+
+    pub fun get_dotted(self, path: String)-> Result<Option<TomlValue>, TomlError> {
+        var parser = toml_parser_for_key(path)
+        var key = parse_key_path(parser)?
+        parser_skip_inline(parser)
+        if not parser_eof(parser) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidKey(), String:from("invalid dotted key")))
+        }
+        return Result:Ok(self.get(key))
+    }
+
+    pub fun entries_in_scope(self, scope: USize)-> Result<Vec<TomlNode>, TomlError> {
+        var nodes = Vec<TomlNode>:new()
+        for index in 0..self.nodes.len() {
+            var node = self.nodes.at(index)
+            if node.kind == TomlNodeKind:KeyValue() and node.scope == scope {
+                toml_push(nodes, node)?
+            }
+        }
+        return Result:Ok(nodes)
+    }
+
+    pub fun stringify(self)-> Result<String, TomlError> {
+        return stringify(self)
+    }
+
+    pub fun push(&self, node: TomlNode)-> Result<(), TomlError> {
+        return toml_push(self.nodes, node)
+    }
+}
+
+struct TomlParser {
+    pub source: String,
+    pub offset: USize,
+    pub line: USize,
+    pub column: USize,
+}
+
+fun toml_parser_new(source: String)-> TomlParser {
+    return TomlParser { source: source, offset: 0, line: 1, column: 1 }
+}
+
+fun toml_parser_for_key(source: String)-> TomlParser {
+    return toml_parser_new(source)
+}
+
+fun toml_error(kind: TomlErrorKind, message: String, offset: USize, line: USize, column: USize)-> TomlError {
+    return TomlError { kind: kind, message: message, offset: offset, line: line, column: column }
+}
+
+fun allocation_error()-> TomlError {
+    return toml_error(TomlErrorKind:Allocation(), String:from("allocation failed while processing TOML"), 0, 0, 0)
+}
+
+fun io_error(message: String)-> TomlError {
+    return toml_error(TomlErrorKind:Io(), message, 0, 0, 0)
+}
+
+fun writer_text(&out: StringBuilder, text: String)-> Result<(), TomlError> {
+    match out.append_str(text) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+    }
+}
+
+fun writer_byte(&out: StringBuilder, byte: U8)-> Result<(), TomlError> {
+    match out.push(byte) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+    }
+}
+
+fun toml_push<T>(&items: Vec<T>, value: T)-> Result<(), TomlError> {
+    match items.push(value) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+    }
+}
+
+fun parser_eof(parser: TomlParser)-> Bool {
+    return parser.offset >= parser.source.len()
+}
+
+fun parser_peek(parser: TomlParser)-> U8 {
+    if parser_eof(parser) {
+        return 0
+    }
+    return parser.source.at(parser.offset)
+}
+
+fun parser_peek_at(parser: TomlParser, ahead: USize)-> U8 {
+    var index = parser.offset + ahead
+    if index >= parser.source.len() {
+        return 0
+    }
+    return parser.source.at(index)
+}
+
+fun parser_advance(&parser: TomlParser)-> U8 {
+    if parser_eof(parser) {
+        return 0
+    }
+    var byte = parser.source.at(parser.offset)
+    parser.offset += 1
+    if byte == 10 {
+        parser.line += 1
+        parser.column = 1
+    } else {
+        parser.column += 1
+    }
+    return byte
+}
+
+fun parser_take(&parser: TomlParser, byte: U8)-> Bool {
+    if parser_peek(parser) != byte {
+        return false
+    }
+    parser_advance(parser)
+    return true
+}
+
+fun parser_error(parser: TomlParser, kind: TomlErrorKind, message: String)-> TomlError {
+    return toml_error(kind, message, parser.offset, parser.line, parser.column)
+}
+
+fun is_space(byte: U8)-> Bool {
+    return byte == 32 or byte == 9
+}
+
+fun is_newline(byte: U8)-> Bool {
+    return byte == 10 or byte == 13
+}
+
+fun is_alpha(byte: U8)-> Bool {
+    return (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122)
+}
+
+fun is_digit(byte: U8)-> Bool {
+    return byte >= 48 and byte <= 57
+}
+
+fun is_hex_digit(byte: U8)-> Bool {
+    return is_digit(byte) or (byte >= 65 and byte <= 70) or (byte >= 97 and byte <= 102)
+}
+
+fun is_bare_key_byte(byte: U8)-> Bool {
+    return is_alpha(byte) or is_digit(byte) or byte == 45 or byte == 95
+}
+
+fun parser_skip_comment(&parser: TomlParser)-> () {
+    if parser_peek(parser) != 35 {
+        return
+    }
+    for _ in 0..parser.source.len() {
+        var byte = parser_peek(parser)
+        if byte == 0 or is_newline(byte) {
+            return
+        }
+        parser_advance(parser)
+    }
+}
+
+fun parser_skip_inline(&parser: TomlParser)-> () {
+    for _ in 0..parser.source.len() {
+        if not is_space(parser_peek(parser)) {
+            return
+        }
+        parser_advance(parser)
+    }
+}
+
+fun parser_skip_ws_comments(&parser: TomlParser)-> () {
+    for _ in 0..parser.source.len() + 1 {
+        parser_skip_inline(parser)
+        if parser_peek(parser) == 35 {
+            parser_skip_comment(parser)
+            continue
+        }
+        if parser_peek(parser) == 13 {
+            parser_advance(parser)
+            if parser_peek(parser) == 10 {
+                parser_advance(parser)
+            }
+            continue
+        }
+        if parser_peek(parser) == 10 {
+            parser_advance(parser)
+            continue
+        }
+        return
+    }
+}
+
+fun parser_slice_copy(parser: TomlParser, start: USize, end: USize)-> Result<String, TomlError> {
+    if start > end or end > parser.source.len() {
+        return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("invalid source range")))
+    }
+    match parser.source.slice(start, end) {
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+        Result:Ok(slice) => {
+            match slice.copy() {
+                Result:Ok(copy) => { return Result:Ok(copy) },
+                Result:Err(_) => { return Result:Err(allocation_error()) },
+            }
+        },
+    }
+}
+
+fun parse_basic_string(&parser: TomlParser, multiline: Bool)-> Result<String, TomlError> {
+    if not parser_take(parser, 34) {
+        return Result:Err(parser_error(parser, TomlErrorKind:InvalidString(), String:from("expected double quote")))
+    }
+    if multiline {
+        if not parser_take(parser, 34) or not parser_take(parser, 34) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidString(), String:from("expected multiline delimiter")))
+        }
+        if parser_peek(parser) == 10 {
+            parser_advance(parser)
+        } else if parser_peek(parser) == 13 {
+            parser_advance(parser)
+            parser_take(parser, 10)
+        }
+    }
+    var out = StringBuilder:new()
+    for _ in 0..parser.source.len() + 1 {
+        if parser_eof(parser) {
+            return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("unterminated basic string")))
+        }
+        if parser_peek(parser) == 34 {
+            if not multiline {
+                parser_advance(parser)
+                return Result:Ok(out.finish())
+            }
+            if parser_peek_at(parser, 1) == 34 and parser_peek_at(parser, 2) == 34 {
+                parser_advance(parser)
+                parser_advance(parser)
+                parser_advance(parser)
+                return Result:Ok(out.finish())
+            }
+        }
+        var byte = parser_advance(parser)
+        if byte == 10 and not multiline {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidString(), String:from("newline in basic string")))
+        }
+        if byte != 92 {
+            writer_byte(out, byte)?
+            continue
+        }
+        if parser_eof(parser) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidEscape(), String:from("incomplete escape")))
+        }
+        var escape = parser_advance(parser)
+        if escape == 98 { writer_byte(out, 8)? }
+        else if escape == 116 { writer_byte(out, 9)? }
+        else if escape == 110 { writer_byte(out, 10)? }
+        else if escape == 102 { writer_byte(out, 12)? }
+        else if escape == 114 { writer_byte(out, 13)? }
+        else if escape == 34 { writer_byte(out, 34)? }
+        else if escape == 92 { writer_byte(out, 92)? }
+        else if multiline and (escape == 10 or escape == 13) {
+            if escape == 13 { parser_take(parser, 10) }
+            parser_skip_inline(parser)
+        } else if escape == 117 or escape == 85 {
+            var digits: USize = 4
+            if escape == 85 { digits = 8 }
+            var codepoint: U32 = 0
+            for _ in 0..digits {
+                var hex = parser_peek(parser)
+                if not is_hex_digit(hex) {
+                    return Result:Err(parser_error(parser, TomlErrorKind:InvalidEscape(), String:from("invalid unicode escape")))
+                }
+                parser_advance(parser)
+                var value: U32 = 0
+                if is_digit(hex) { value = (hex - 48) as U32 }
+                else if hex >= 65 and hex <= 70 { value = (hex - 65 + 10) as U32 }
+                else { value = (hex - 97 + 10) as U32 }
+                codepoint = (codepoint << 4) | value
+            }
+            if codepoint >= 55296 and codepoint <= 57343 {
+                return Result:Err(parser_error(parser, TomlErrorKind:InvalidEscape(), String:from("unicode surrogate is not a scalar")))
+            }
+            if codepoint <= 127 {
+                writer_byte(out, codepoint as U8)?
+            } else if codepoint <= 2047 {
+                writer_byte(out, (192 | (codepoint >> 6)) as U8)?
+                writer_byte(out, (128 | (codepoint & 63)) as U8)?
+            } else if codepoint <= 65535 {
+                writer_byte(out, (224 | (codepoint >> 12)) as U8)?
+                writer_byte(out, (128 | ((codepoint >> 6) & 63)) as U8)?
+                writer_byte(out, (128 | (codepoint & 63)) as U8)?
+            } else if codepoint <= 1114111 {
+                writer_byte(out, (240 | (codepoint >> 18)) as U8)?
+                writer_byte(out, (128 | ((codepoint >> 12) & 63)) as U8)?
+                writer_byte(out, (128 | ((codepoint >> 6) & 63)) as U8)?
+                writer_byte(out, (128 | (codepoint & 63)) as U8)?
+            } else {
+                return Result:Err(parser_error(parser, TomlErrorKind:InvalidEscape(), String:from("unicode codepoint out of range")))
+            }
+        } else {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidEscape(), String:from("unsupported string escape")))
+        }
+    }
+    return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("unterminated basic string")))
+}
+
+fun parse_literal_string(&parser: TomlParser, multiline: Bool)-> Result<String, TomlError> {
+    if not parser_take(parser, 39) {
+        return Result:Err(parser_error(parser, TomlErrorKind:InvalidString(), String:from("expected single quote")))
+    }
+    if multiline {
+        if not parser_take(parser, 39) or not parser_take(parser, 39) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidString(), String:from("expected multiline delimiter")))
+        }
+        if parser_peek(parser) == 10 {
+            parser_advance(parser)
+        } else if parser_peek(parser) == 13 {
+            parser_advance(parser)
+            parser_take(parser, 10)
+        }
+    }
+    var out = StringBuilder:new()
+    for _ in 0..parser.source.len() + 1 {
+        if parser_eof(parser) {
+            return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("unterminated literal string")))
+        }
+        if parser_peek(parser) == 39 {
+            if not multiline {
+                parser_advance(parser)
+                return Result:Ok(out.finish())
+            }
+            if parser_peek_at(parser, 1) == 39 and parser_peek_at(parser, 2) == 39 {
+                parser_advance(parser)
+                parser_advance(parser)
+                parser_advance(parser)
+                return Result:Ok(out.finish())
+            }
+        }
+        var byte = parser_advance(parser)
+        if byte == 10 and not multiline {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidString(), String:from("newline in literal string")))
+        }
+        writer_byte(out, byte)?
+    }
+    return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("unterminated literal string")))
+}
+
+fun parse_key_part(&parser: TomlParser)-> Result<String, TomlError> {
+    parser_skip_inline(parser)
+    if parser_peek(parser) == 34 {
+        var multiline = parser_peek_at(parser, 1) == 34 and parser_peek_at(parser, 2) == 34
+        if multiline {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidKey(), String:from("multiline quoted keys are invalid")))
+        }
+        return parse_basic_string(parser, false)
+    }
+    if parser_peek(parser) == 39 {
+        var multiline = parser_peek_at(parser, 1) == 39 and parser_peek_at(parser, 2) == 39
+        if multiline {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidKey(), String:from("multiline quoted keys are invalid")))
+        }
+        return parse_literal_string(parser, false)
+    }
+    var start = parser.offset
+    for _ in 0..parser.source.len() {
+        if not is_bare_key_byte(parser_peek(parser)) {
+            break
+        }
+        parser_advance(parser)
+    }
+    if start == parser.offset {
+        return Result:Err(parser_error(parser, TomlErrorKind:InvalidKey(), String:from("expected TOML key")))
+    }
+    return parser_slice_copy(parser, start, parser.offset)
+}
+
+fun parse_key_path(&parser: TomlParser)-> Result<TomlKey, TomlError> {
+    var key = TomlKey:new()
+    for _ in 0..parser.source.len() + 1 {
+        var part = parse_key_part(parser)?
+        toml_push(key.parts, part)?
+        parser_skip_inline(parser)
+        if not parser_take(parser, 46) {
+            return Result:Ok(key)
+        }
+        parser_skip_inline(parser)
+    }
+    return Result:Err(parser_error(parser, TomlErrorKind:InvalidKey(), String:from("key path is too long")))
+}
+
+fun key_join(left: TomlKey, right: TomlKey)-> Result<TomlKey, TomlError> {
+    var out = TomlKey:new()
+    for index in 0..left.parts.len() {
+        var copy = left.parts.at(index).copy()
+        match copy {
+            Result:Ok(part) => { toml_push(out.parts, part)? },
+            Result:Err(_) => { return Result:Err(allocation_error()) },
+        }
+    }
+    for index in 0..right.parts.len() {
+        var copy = right.parts.at(index).copy()
+        match copy {
+            Result:Ok(part) => { toml_push(out.parts, part)? },
+            Result:Err(_) => { return Result:Err(allocation_error()) },
+        }
+    }
+    return Result:Ok(out)
+}
+
+fun token_ends_value(byte: U8)-> Bool {
+    return byte == 0 or is_space(byte) or is_newline(byte) or byte == 35 or byte == 44 or byte == 93 or byte == 125
+}
+
+fun parse_token(&parser: TomlParser)-> Result<String, TomlError> {
+    var start = parser.offset
+    for _ in 0..parser.source.len() {
+        if token_ends_value(parser_peek(parser)) {
+            break
+        }
+        parser_advance(parser)
+    }
+    if start == parser.offset {
+        return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedToken(), String:from("expected TOML value")))
+    }
+    return parser_slice_copy(parser, start, parser.offset)
+}
+
+fun without_underscores(text: String)-> Result<String, TomlError> {
+    var out = StringBuilder:new()
+    var previous_underscore = false
+    for index in 0..text.len() {
+        var byte = text.at(index)
+        if byte == 95 {
+            if index == 0 or index + 1 == text.len() or previous_underscore {
+                return Result:Err(toml_error(TomlErrorKind:InvalidNumber(), String:from("invalid underscore in numeric literal"), 0, 0, 0))
+            }
+            previous_underscore = true
+        } else {
+            writer_byte(out, byte)?
+            previous_underscore = false
+        }
+    }
+    return Result:Ok(out.finish())
+}
+
+fun digit_value(byte: U8)-> I32 {
+    if byte >= 48 and byte <= 57 { return (byte - 48) as I32 }
+    if byte >= 65 and byte <= 70 { return (byte - 65 + 10) as I32 }
+    if byte >= 97 and byte <= 102 { return (byte - 97 + 10) as I32 }
+    return -1
+}
+
+fun parse_radix_integer(token: String, radix: I64, digits_start: USize, negative: Bool)-> Result<I64, TomlError> {
+    if digits_start >= token.len() {
+        return Result:Err(toml_error(TomlErrorKind:InvalidNumber(), String:from("missing digits in integer literal"), 0, 0, 0))
+    }
+    var value: I64 = 0
+    for index in digits_start..token.len() {
+        var digit = digit_value(token.at(index))
+        if digit < 0 or (digit as I64) >= radix {
+            return Result:Err(toml_error(TomlErrorKind:InvalidNumber(), String:from("digit is outside integer radix"), 0, 0, 0))
+        }
+        value = value * radix + (digit as I64)
+    }
+    if negative {
+        value = -value
+    }
+    return Result:Ok(value)
+}
+
+fun parse_number(token: String)-> Result<TomlValue, TomlError> {
+    var clean = without_underscores(token)?
+    if clean.equals(String:from("true")) {
+        return Result:Ok(TomlValue:Boolean(true))
+    }
+    if clean.equals(String:from("false")) {
+        return Result:Ok(TomlValue:Boolean(false))
+    }
+    var start: USize = 0
+    var negative = false
+    if clean.at(0) == 43 or clean.at(0) == 45 {
+        negative = clean.at(0) == 45
+        start = 1
+    }
+    if start >= clean.len() {
+        return Result:Err(toml_error(TomlErrorKind:InvalidNumber(), String:from("sign without numeric value"), 0, 0, 0))
+    }
+    if start + 1 < clean.len() and clean.at(start) == 48 {
+        var prefix = clean.at(start + 1)
+        if prefix == 120 or prefix == 88 {
+            return Result:Ok(TomlValue:Integer(parse_radix_integer(clean, 16, start + 2, negative)?))
+        }
+        if prefix == 111 or prefix == 79 {
+            return Result:Ok(TomlValue:Integer(parse_radix_integer(clean, 8, start + 2, negative)?))
+        }
+        if prefix == 98 or prefix == 66 {
+            return Result:Ok(TomlValue:Integer(parse_radix_integer(clean, 2, start + 2, negative)?))
+        }
+    }
+    var is_float = false
+    for index in start..clean.len() {
+        var byte = clean.at(index)
+        if byte == 46 or byte == 101 or byte == 69 {
+            is_float = true
+        }
+    }
+    if clean.equals(String:from("inf")) or clean.equals(String:from("+inf")) or clean.equals(String:from("-inf")) or
+       clean.equals(String:from("nan")) or clean.equals(String:from("+nan")) or clean.equals(String:from("-nan")) {
+        is_float = true
+    }
+    if is_float {
+        match clean.parse_f64() {
+            Result:Ok(value) => { return Result:Ok(TomlValue:Float(value)) },
+            Result:Err(_) => { return Result:Err(toml_error(TomlErrorKind:InvalidNumber(), String:from("invalid floating-point literal"), 0, 0, 0)) },
+        }
+    }
+    match clean.parse_i64() {
+        Result:Ok(value) => { return Result:Ok(TomlValue:Integer(value)) },
+        Result:Err(_) => { return Result:Err(toml_error(TomlErrorKind:InvalidNumber(), String:from("invalid integer literal"), 0, 0, 0)) },
+    }
+}
+
+fun token_is_date_shape(token: String)-> Bool {
+    return token.len() >= 10 and is_digit(token.at(0)) and is_digit(token.at(1)) and is_digit(token.at(2)) and is_digit(token.at(3)) and token.at(4) == 45 and token.at(7) == 45
+}
+
+fun two_digits(token: String, start: USize)-> Result<U32, TomlError> {
+    if start + 1 >= token.len() or not is_digit(token.at(start)) or not is_digit(token.at(start + 1)) {
+        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("expected two decimal digits"), 0, 0, 0))
+    }
+    return Result:Ok(((token.at(start) - 48) as U32) * 10 + (token.at(start + 1) - 48) as U32)
+}
+
+fun four_digits(token: String, start: USize)-> Result<I32, TomlError> {
+    if start + 3 >= token.len() {
+        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("expected four decimal digits"), 0, 0, 0))
+    }
+    var value: I32 = 0
+    for index in start..start + 4 {
+        if not is_digit(token.at(index)) {
+            return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("expected decimal date component"), 0, 0, 0))
+        }
+        value = value * 10 + (token.at(index) - 48) as I32
+    }
+    return Result:Ok(value)
+}
+
+fun parse_fraction(token: String, start: USize)-> Result<U32, TomlError> {
+    if start >= token.len() {
+        return Result:Ok(0)
+    }
+    var value: U32 = 0
+    var digits: USize = 0
+    for index in start..token.len() {
+        var byte = token.at(index)
+        if not is_digit(byte) {
+            return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("invalid fractional second"), 0, 0, 0))
+        }
+        if digits < 9 {
+            value = value * 10 + (byte - 48) as U32
+        }
+        digits += 1
+    }
+    if digits == 0 {
+        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("missing fractional second"), 0, 0, 0))
+    }
+    for _ in digits..9 {
+        value *= 10
+    }
+    return Result:Ok(value)
+}
+
+fun parse_date_token(token: String)-> Result<date:Date, TomlError> {
+    if token.len() != 10 or token.at(4) != 45 or token.at(7) != 45 {
+        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("invalid local date"), 0, 0, 0))
+    }
+    var year = four_digits(token, 0)?
+    var month = two_digits(token, 5)?
+    var day = two_digits(token, 8)?
+    match date:Date:new(year, month, day) {
+        Result:Ok(value) => { return Result:Ok(value) },
+        Result:Err(message) => { return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), message, 0, 0, 0)) },
+    }
+}
+
+fun parse_time_token(token: String)-> Result<date:ClockTime, TomlError> {
+    if token.len() < 8 or token.at(2) != 58 or token.at(5) != 58 {
+        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("invalid local time"), 0, 0, 0))
+    }
+    var hour = two_digits(token, 0)?
+    var minute = two_digits(token, 3)?
+    var second = two_digits(token, 6)?
+    var fraction_start: USize = 8
+    if token.len() > 8 {
+        if token.at(8) != 46 {
+            return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("invalid local time suffix"), 0, 0, 0))
+        }
+        fraction_start = 9
+    }
+    var nanos = parse_fraction(token, fraction_start)?
+    match date:ClockTime:new(hour, minute, second, nanos) {
+        Result:Ok(value) => { return Result:Ok(value) },
+        Result:Err(message) => { return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), message, 0, 0, 0)) },
+    }
+}
+
+fun parse_datetime_token(token: String)-> Result<TomlValue, TomlError> {
+    if token.len() == 10 and token_is_date_shape(token) {
+        return Result:Ok(TomlValue:LocalDate(parse_date_token(token)?))
+    }
+    if token.len() >= 11 and token.at(4) == 45 and token.at(7) == 45 and (token.at(10) == 84 or token.at(10) == 116 or token.at(10) == 32) {
+        var date_text = parser_token_slice(token, 0, 10)?
+        var date_value = parse_date_token(date_text)?
+        var offset_start = token.len()
+        var has_offset = false
+        if token.at(token.len() - 1) == 90 or token.at(token.len() - 1) == 122 {
+            has_offset = true
+            offset_start = token.len() - 1
+        } else {
+            for index in 11..token.len() {
+                var byte = token.at(index)
+                if (byte == 43 or byte == 45) and index > 18 {
+                    has_offset = true
+                    offset_start = index
+                }
+            }
+        }
+        var time_end = offset_start
+        var time_text = parser_token_slice(token, 11, time_end)?
+        var time_value = parse_time_token(time_text)?
+        match date:DateTime:from_ymd_hms(date_value.year, date_value.month, date_value.day, time_value.hour, time_value.minute, time_value.second) {
+            Result:Err(message) => { return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), message, 0, 0, 0)) },
+            Result:Ok(base) => {
+                var local = base
+                local.nanosecond = time_value.nanosecond
+                if not has_offset {
+                    return Result:Ok(TomlValue:LocalDateTime(local))
+                }
+                var minutes: I32 = 0
+                if offset_start != token.len() - 1 {
+                    if offset_start + 5 != token.len() or token.at(offset_start + 3) != 58 {
+                        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("invalid UTC offset"), 0, 0, 0))
+                    }
+                    var offset_hour_u = two_digits(token, offset_start + 1)?
+                    var offset_hour = offset_hour_u as I32
+                    var offset_minute_u = two_digits(token, offset_start + 4)?
+                    var offset_minute = offset_minute_u as I32
+                    if offset_hour > 23 or offset_minute > 59 {
+                        return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("UTC offset out of range"), 0, 0, 0))
+                    }
+                    minutes = offset_hour * 60 + offset_minute
+                    if token.at(offset_start) == 45 { minutes = -minutes }
+                }
+                return Result:Ok(TomlValue:OffsetDateTime(TomlOffsetDateTime { local: local, offset_minutes: minutes }))
+            },
+        }
+    }
+    if token.len() >= 8 and token.at(2) == 58 and token.at(5) == 58 {
+        return Result:Ok(TomlValue:LocalTime(parse_time_token(token)?))
+    }
+    return Result:Err(toml_error(TomlErrorKind:InvalidDateTime(), String:from("invalid temporal literal"), 0, 0, 0))
+}
+
+fun parser_token_slice(token: String, start: USize, end: USize)-> Result<String, TomlError> {
+    match token.slice(start, end) {
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+        Result:Ok(slice) => {
+            match slice.copy() {
+                Result:Ok(copy) => { return Result:Ok(copy) },
+                Result:Err(_) => { return Result:Err(allocation_error()) },
+            }
+        },
+    }
+}
+
+fun parse_array(&parser: TomlParser)-> Result<TomlValue, TomlError> {
+    parser_take(parser, 91)
+    var array = TomlArray:new()
+    parser_skip_ws_comments(parser)
+    if parser_take(parser, 93) {
+        return Result:Ok(TomlValue:Array(array))
+    }
+    for _ in 0..parser.source.len() + 1 {
+        parser_skip_ws_comments(parser)
+        var value = parse_value(parser)?
+        toml_push(array.values, value)?
+        parser_skip_ws_comments(parser)
+        if parser_take(parser, 93) {
+            return Result:Ok(TomlValue:Array(array))
+        }
+        if not parser_take(parser, 44) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidArray(), String:from("array values must be separated by comma")))
+        }
+        parser_skip_ws_comments(parser)
+        if parser_take(parser, 93) {
+            return Result:Ok(TomlValue:Array(array))
+        }
+    }
+    return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("unterminated array")))
+}
+
+fun parse_inline_table(&parser: TomlParser)-> Result<TomlValue, TomlError> {
+    parser_take(parser, 123)
+    var table = TomlInlineTable:new()
+    parser_skip_inline(parser)
+    if parser_take(parser, 125) {
+        return Result:Ok(TomlValue:InlineTable(table))
+    }
+    for _ in 0..parser.source.len() + 1 {
+        var key = parse_key_path(parser)?
+        parser_skip_inline(parser)
+        if not parser_take(parser, 61) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidInlineTable(), String:from("inline table key needs '='")))
+        }
+        parser_skip_inline(parser)
+        var value = parse_value(parser)?
+        for index in 0..table.entries.len() {
+            if table.entries.at(index).key.equals(key) {
+                return Result:Err(parser_error(parser, TomlErrorKind:DuplicateKey(), String:from("duplicate inline table key")))
+            }
+        }
+        toml_push(table.entries, TomlInlineEntry { key: key, value: value })?
+        parser_skip_inline(parser)
+        if parser_take(parser, 125) {
+            return Result:Ok(TomlValue:InlineTable(table))
+        }
+        if not parser_take(parser, 44) {
+            return Result:Err(parser_error(parser, TomlErrorKind:InvalidInlineTable(), String:from("inline table values must be separated by comma")))
+        }
+        parser_skip_inline(parser)
+    }
+    return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedEof(), String:from("unterminated inline table")))
+}
+
+fun parse_value(&parser: TomlParser)-> Result<TomlValue, TomlError> {
+    parser_skip_inline(parser)
+    var byte = parser_peek(parser)
+    if byte == 34 {
+        return Result:Ok(TomlValue:String(parse_basic_string(parser, parser_peek_at(parser, 1) == 34 and parser_peek_at(parser, 2) == 34)?))
+    }
+    if byte == 39 {
+        return Result:Ok(TomlValue:String(parse_literal_string(parser, parser_peek_at(parser, 1) == 39 and parser_peek_at(parser, 2) == 39)?))
+    }
+    if byte == 91 {
+        return parse_array(parser)
+    }
+    if byte == 123 {
+        return parse_inline_table(parser)
+    }
+    var token = parse_token(parser)?
+    if token_is_date_shape(token) or (token.len() >= 8 and token.at(2) == 58 and token.at(5) == 58) {
+        return parse_datetime_token(token)
+    }
+    return parse_number(token)
+}
+
+fun node_duplicate(document: TomlDocument, kind: TomlNodeKind, key: TomlKey, scope: USize)-> Bool {
+    for index in 0..document.nodes.len() {
+        var node = document.nodes.at(index)
+        if node.kind == kind and node.scope == scope and node.key.equals(key) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Parses a dotted TOML key using TOML's quoted-key grammar.
+pub fun key_from_dotted(path: String)-> Result<TomlKey, TomlError> {
+    var parser = toml_parser_for_key(path)
+    var key = parse_key_path(parser)?
+    parser_skip_inline(parser)
+    if not parser_eof(parser) {
+        return Result:Err(parser_error(parser, TomlErrorKind:InvalidKey(), String:from("invalid dotted key")))
+    }
+    return Result:Ok(key)
+}
+
+/// Converts a raw byte view into a TOML source document.
+pub fun parse_bytes(bytes[]: U8)-> Result<TomlDocument, TomlError> {
+    return parse(String:from(bytes))
+}
+
+/// Returns the active variant of a TOML value without consuming it.
+pub fun value_kind(value: TomlValue)-> TomlValueKind {
+    match value {
+        TomlValue:String(_) => { return TomlValueKind:String() },
+        TomlValue:Integer(_) => { return TomlValueKind:Integer() },
+        TomlValue:Float(_) => { return TomlValueKind:Float() },
+        TomlValue:Boolean(_) => { return TomlValueKind:Boolean() },
+        TomlValue:OffsetDateTime(_) => { return TomlValueKind:OffsetDateTime() },
+        TomlValue:LocalDateTime(_) => { return TomlValueKind:LocalDateTime() },
+        TomlValue:LocalDate(_) => { return TomlValueKind:LocalDate() },
+        TomlValue:LocalTime(_) => { return TomlValueKind:LocalTime() },
+        TomlValue:Array(_) => { return TomlValueKind:Array() },
+        TomlValue:InlineTable(_) => { return TomlValueKind:InlineTable() },
+    }
+}
+
+pub fun as_string(value: TomlValue)-> Option<String> {
+    match value { TomlValue:String(text) => { return Option:Some(text) }, _ => { return Option:None() } }
+}
+
+pub fun as_integer(value: TomlValue)-> Option<I64> {
+    match value { TomlValue:Integer(number) => { return Option:Some(number) }, _ => { return Option:None() } }
+}
+
+pub fun as_float(value: TomlValue)-> Option<F64> {
+    match value { TomlValue:Float(number) => { return Option:Some(number) }, _ => { return Option:None() } }
+}
+
+pub fun as_boolean(value: TomlValue)-> Option<Bool> {
+    match value { TomlValue:Boolean(flag) => { return Option:Some(flag) }, _ => { return Option:None() } }
+}
+
+pub fun as_array(value: TomlValue)-> Option<TomlArray> {
+    match value { TomlValue:Array(array) => { return Option:Some(array) }, _ => { return Option:None() } }
+}
+
+pub fun as_inline_table(value: TomlValue)-> Option<TomlInlineTable> {
+    match value { TomlValue:InlineTable(table) => { return Option:Some(table) }, _ => { return Option:None() } }
+}
+
+pub fun parse(source: String)-> Result<TomlDocument, TomlError> {
+    var parser = toml_parser_new(source)
+    var document = TomlDocument:new()
+    var current = TomlKey:new()
+    var scope: USize = 0
+    for _ in 0..parser.source.len() + 1 {
+        parser_skip_ws_comments(parser)
+        if parser_eof(parser) {
+            return Result:Ok(document)
+        }
+        var offset = parser.offset
+        var line = parser.line
+        var column = parser.column
+        if parser_take(parser, 91) {
+            var array_table = parser_take(parser, 91)
+            parser_skip_inline(parser)
+            var key = parse_key_path(parser)?
+            parser_skip_inline(parser)
+            if not parser_take(parser, 93) or (array_table and not parser_take(parser, 93)) {
+                return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedToken(), String:from("unterminated table header")))
+            }
+            if not array_table and node_duplicate(document, TomlNodeKind:Table(), key, 0) {
+                return Result:Err(parser_error(parser, TomlErrorKind:DuplicateTable(), String:from("duplicate table header")))
+            }
+            if array_table {
+                current = key
+                scope += 1
+                toml_push(document.nodes, TomlNode { kind: TomlNodeKind:ArrayTable(), key: key, value: Option:None(), scope: scope, offset: offset, line: line, column: column })?
+            } else {
+                current = key
+                scope = 0
+                toml_push(document.nodes, TomlNode { kind: TomlNodeKind:Table(), key: key, value: Option:None(), scope: scope, offset: offset, line: line, column: column })?
+            }
+            parser_skip_inline(parser)
+            if parser_peek(parser) == 35 { parser_skip_comment(parser) }
+            if not parser_eof(parser) and not is_newline(parser_peek(parser)) {
+                return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedToken(), String:from("table header must end the line")))
+            }
+            continue
+        }
+        var local = parse_key_path(parser)?
+        var key = key_join(current, local)?
+        parser_skip_inline(parser)
+        if not parser_take(parser, 61) {
+            return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedToken(), String:from("key/value pair needs '='")))
+        }
+        parser_skip_inline(parser)
+        var value = parse_value(parser)?
+        if node_duplicate(document, TomlNodeKind:KeyValue(), key, scope) {
+            return Result:Err(parser_error(parser, TomlErrorKind:DuplicateKey(), String:from("duplicate TOML key")))
+        }
+        toml_push(document.nodes, TomlNode { kind: TomlNodeKind:KeyValue(), key: key, value: Option:Some(value), scope: scope, offset: offset, line: line, column: column })?
+        parser_skip_inline(parser)
+        if parser_peek(parser) == 35 { parser_skip_comment(parser) }
+        if not parser_eof(parser) and not is_newline(parser_peek(parser)) {
+            return Result:Err(parser_error(parser, TomlErrorKind:UnexpectedToken(), String:from("unexpected content after TOML value")))
+        }
+    }
+    return Result:Ok(document)
+}
+
+pub fun parse_file(path: String)-> Result<TomlDocument, TomlError> {
+    match fs:read_to_string(path) {
+        Result:Ok(text) => { return parse(text) },
+        Result:Err(message) => { return Result:Err(io_error(message)) },
+    }
+}
+
+fun append_escaped_string(&out: StringBuilder, text: String)-> Result<(), TomlError> {
+    writer_byte(out, 34)?
+    for index in 0..text.len() {
+        var byte = text.at(index)
+        if byte == 34 { writer_text(out, String:from("\\\""))? }
+        else if byte == 92 { writer_text(out, String:from("\\\\"))? }
+        else if byte == 8 { writer_text(out, String:from("\\b"))? }
+        else if byte == 9 { writer_text(out, String:from("\\t"))? }
+        else if byte == 10 { writer_text(out, String:from("\\n"))? }
+        else if byte == 12 { writer_text(out, String:from("\\f"))? }
+        else if byte == 13 { writer_text(out, String:from("\\r"))? }
+        else if byte < 32 {
+            return Result:Err(toml_error(TomlErrorKind:InvalidString(), String:from("control byte cannot be emitted as TOML basic string"), 0, 0, 0))
+        } else {
+            writer_byte(out, byte)?
+        }
+    }
+    writer_byte(out, 34)?
+    return Result:Ok()
+}
+
+fun append_key(&out: StringBuilder, key: TomlKey)-> Result<(), TomlError> {
+    for index in 0..key.parts.len() {
+        if index != 0 { writer_byte(out, 46)? }
+        var part = key.parts.at(index)
+        var bare = part.len() != 0
+        for byte_index in 0..part.len() {
+            if not is_bare_key_byte(part.at(byte_index)) { bare = false }
+        }
+        if bare { writer_text(out, part)? }
+        else { append_escaped_string(out, part)? }
+    }
+    return Result:Ok()
+}
+
+fun append_fraction(&out: StringBuilder, nanos: U32)-> Result<(), TomlError> {
+    if nanos == 0 { return Result:Ok() }
+    writer_byte(out, 46)?
+    var divisor: U32 = 100000000
+    var value = nanos
+    var emitted = false
+    for _ in 0..9 {
+        var digit = value / divisor
+        value = value - digit * divisor
+        if digit != 0 or emitted or divisor == 1 {
+            writer_byte(out, (digit + 48) as U8)?
+            emitted = true
+        }
+        divisor /= 10
+    }
+    return Result:Ok()
+}
+
+fun append_time(&out: StringBuilder, time: date:ClockTime)-> Result<(), TomlError> {
+    writer_text(out, time.iso())?
+    append_fraction(out, time.nanosecond)?
+    return Result:Ok()
+}
+
+fun append_i64(&out: StringBuilder, value: I64)-> Result<(), TomlError> {
+    var rendered = value.to_string()
+    return writer_text(out, rendered)
+}
+
+fun append_f64(&out: StringBuilder, value: F64)-> Result<(), TomlError> {
+    var rendered = value.to_string()
+    return writer_text(out, rendered)
+}
+
+fun append_u32(&out: StringBuilder, value: U32)-> Result<(), TomlError> {
+    var rendered = value.to_string()
+    return writer_text(out, rendered)
+}
+
+fun append_value(&out: StringBuilder, value: TomlValue)-> Result<(), TomlError> {
+    match value {
+        TomlValue:String(text) => { append_escaped_string(out, text)? },
+        TomlValue:Integer(number) => { append_i64(out, number)? },
+        TomlValue:Float(number) => { append_f64(out, number)? },
+        TomlValue:Boolean(value) => {
+            if value { writer_text(out, String:from("true"))? }
+            else { writer_text(out, String:from("false"))? }
+        },
+        TomlValue:LocalDate(value) => { writer_text(out, value.iso())? },
+        TomlValue:LocalTime(value) => { append_time(out, value)? },
+        TomlValue:LocalDateTime(value) => {
+            var date_value = date:Date { year: value.year, month: value.month, day: value.day, weekday: value.weekday, yearday: value.yearday }
+            var time_value = date:ClockTime { hour: value.hour, minute: value.minute, second: value.second, nanosecond: value.nanosecond }
+            writer_text(out, date_value.iso())?
+            writer_byte(out, 84)?
+            append_time(out, time_value)?
+        },
+        TomlValue:OffsetDateTime(value) => {
+            var date_value = date:Date { year: value.local.year, month: value.local.month, day: value.local.day, weekday: value.local.weekday, yearday: value.local.yearday }
+            var time_value = date:ClockTime { hour: value.local.hour, minute: value.local.minute, second: value.local.second, nanosecond: value.local.nanosecond }
+            writer_text(out, date_value.iso())?
+            writer_byte(out, 84)?
+            append_time(out, time_value)?
+            if value.offset_minutes == 0 { writer_byte(out, 90)? }
+            else {
+                var minutes = value.offset_minutes
+                if minutes < 0 { writer_byte(out, 45)?; minutes = -minutes }
+                else { writer_byte(out, 43)? }
+                var hours = (minutes / 60) as U32
+                var rest = (minutes % 60) as U32
+                if hours < 10 { writer_byte(out, 48)? }
+                append_u32(out, hours)?
+                writer_byte(out, 58)?
+                if rest < 10 { writer_byte(out, 48)? }
+                append_u32(out, rest)?
+            }
+        },
+        TomlValue:Array(array) => {
+            writer_byte(out, 91)?
+            for index in 0..array.values.len() {
+                if index != 0 { writer_text(out, String:from(", "))? }
+                append_value(out, array.values.at(index))?
+            }
+            writer_byte(out, 93)?
+        },
+        TomlValue:InlineTable(table) => {
+            writer_byte(out, 123)?
+            for index in 0..table.entries.len() {
+                if index != 0 { writer_text(out, String:from(", "))? }
+                var entry = table.entries.at(index)
+                append_key(out, entry.key)?
+                writer_text(out, String:from(" = "))?
+                append_value(out, entry.value)?
+            }
+            writer_byte(out, 125)?
+        },
+    }
+    return Result:Ok()
+}
+
+pub fun stringify(document: TomlDocument)-> Result<String, TomlError> {
+    var out = StringBuilder:new()
+    for index in 0..document.nodes.len() {
+        var node = document.nodes.at(index)
+        if node.kind == TomlNodeKind:Table() {
+            writer_byte(out, 91)?
+            append_key(out, node.key)?
+            writer_text(out, String:from("]\n"))?
+        } else if node.kind == TomlNodeKind:ArrayTable() {
+            writer_text(out, String:from("[["))?
+            append_key(out, node.key)?
+            writer_text(out, String:from("]]\n"))?
+        } else {
+            append_key(out, node.key)?
+            writer_text(out, String:from(" = "))?
+            match node.value {
+                Option:Some(value) => { append_value(out, value)? },
+                Option:None() => { return Result:Err(toml_error(TomlErrorKind:UnexpectedToken(), String:from("key/value node has no value"), node.offset, node.line, node.column)) },
+            }
+            writer_byte(out, 10)?
+        }
+    }
+    return Result:Ok(out.finish())
+}
+
+pub fun write_file(path: String, document: TomlDocument)-> Result<(), TomlError> {
+    var text = stringify(document)?
+    match fs:write_string_to(path, text) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(message) => { return Result:Err(io_error(message)) },
+    }
+}

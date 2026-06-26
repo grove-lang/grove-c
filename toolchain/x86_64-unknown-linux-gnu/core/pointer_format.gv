@@ -1,0 +1,55 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:pointer_format
+//
+// # Pointer formatting
+//
+// Defines pointer formatting for raw pointer values.
+//
+// # Scope and invariants
+//
+// Pointer text is diagnostic output only; formatting a pointer neither validates nor dereferences it.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:fmt
+use core:types.Pointer
+
+/// Defines the `PointerFormat` trait contract used by `core:pointer_format`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait PointerFormat {
+    /// Writes the diagnostic pointer representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:pointer_format`.
+    fun fmt_pointer(self, sink: ([]U8) => ())-> ()
+}
+
+/// Implements `PointerFormat` for `T: Pointer`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl PointerFormat for T: Pointer {
+    /// Writes the diagnostic pointer representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:pointer_format`.
+    fun fmt_pointer(self: T, sink: ([]U8) => ())-> () {
+        sink("0x")
+        fmt:write_unsigned_base(self as USize as U128, 16, "0123456789abcdef", sink)
+    }
+}

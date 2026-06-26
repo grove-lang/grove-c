@@ -1,0 +1,43 @@
+use std:env
+use std:fs
+use std:path
+
+fun has_name(entries: Vec<fs:DirEntry>, wanted: String)-> Bool {
+    for index in 0..entries.len() {
+        if entries.at(index).name.equals(wanted) {
+            return true
+        }
+    }
+    return false
+}
+
+fun main()-> I32 {
+    var identity = env:identity()
+    var suffix = identity.pid().to_string()
+    var name = String:concat(String:from("grove-integration-fs-directory-"), suffix).unwrap()
+    var root = path:join(env:temp_dir(), name).unwrap()
+
+    // A stale directory from an interrupted earlier run is removed only at our
+    // process-specific path. `remove_tree` never follows directory symlinks.
+    match fs:remove_tree(root) {
+        Result:Ok() => {},
+        Result:Err(_) => {},
+    }
+
+    var nested = path:join(root, String:from("nested/deeper")).unwrap()
+    fs:mkdir_all(nested).unwrap()
+    fs:write_string_to(path:join(root, String:from("alpha.gv")).unwrap(), String:from("fun main() {}\n")).unwrap()
+    fs:write_string_to(path:join(root, String:from("notes.txt")).unwrap(), String:from("notes\n")).unwrap()
+    fs:write_string_to(path:join(nested, String:from("beta.gv")).unwrap(), String:from("fun value() {}\n")).unwrap()
+
+    var entries = fs:read_dir(root).unwrap()
+    if not has_name(entries, String:from("alpha.gv")) { fs:remove_tree(root).unwrap(); return 1 }
+    if not has_name(entries, String:from("nested")) { fs:remove_tree(root).unwrap(); return 2 }
+
+    var sources = fs:collect_files(root, String:from("gv")).unwrap()
+    if sources.len() != 2 { fs:remove_tree(root).unwrap(); return 3 }
+
+    fs:remove_tree(root).unwrap()
+    if fs:exists(root) { return 4 }
+    return 0
+}

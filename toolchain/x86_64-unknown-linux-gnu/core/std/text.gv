@@ -1,0 +1,61 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:text
+//
+// Incremental owned text construction for parsers, formatters and diagnostics.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result.Result
+use core:string.String
+use core:vec.Vec
+
+/// A growable byte-backed text builder.
+pub struct StringBuilder {
+    bytes: Vec<U8>,
+
+    pub fun new()-> StringBuilder {
+        return StringBuilder { bytes: Vec<U8>:new() }
+    }
+
+    pub fun with_capacity(capacity: USize)-> Result<StringBuilder, String> {
+        var bytes = Vec<U8>:with_capacity(capacity)?
+        return Result:Ok(StringBuilder { bytes: bytes })
+    }
+
+    pub fun len(self)-> USize {
+        return self.bytes.len()
+    }
+
+    pub fun is_empty(self)-> Bool {
+        return self.bytes.len() == 0
+    }
+
+    pub fun clear(&self)-> () {
+        self.bytes.clear()
+    }
+
+    pub fun push(&self, byte: U8)-> Result<(), String> {
+        return self.bytes.push(byte)
+    }
+
+    pub fun append(&self, bytes[]: U8)-> Result<(), String> {
+        return self.bytes.push_many(bytes)
+    }
+
+    pub fun append_str(&self, text: String)-> Result<(), String> {
+        return self.bytes.push_many(text.bytes())
+    }
+
+    /// Transfers the backing allocation to the returned String in O(1).
+    pub fun finish(&self)-> String {
+        var out = String {
+            ptr: self.bytes.ptr,
+            len: self.bytes.len,
+            cap: self.bytes.cap,
+            owned: true,
+        }
+        self.bytes.ptr = 0 as *U8
+        self.bytes.len = 0
+        self.bytes.cap = 0
+        return out
+    }
+}

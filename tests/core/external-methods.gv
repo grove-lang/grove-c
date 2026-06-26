@@ -1,0 +1,18 @@
+struct Counter {
+    value: I32,
+}
+
+fun Counter:new(value: I32)-> Counter {
+    return Counter { value: value }
+}
+
+fun Counter.add(&self, amount: I32)-> I32 {
+    self.value += amount
+    return self.value
+}
+
+fun main()-> I32 {
+    var counter = Counter:new(7)
+    println("{}", counter.add(5))
+    return counter.add(1)
+}

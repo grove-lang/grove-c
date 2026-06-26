@@ -1,0 +1,423 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'json'
+require 'open3'
+require 'timeout'
+
+module GroveLspContract
+  module_function
+
+  READ_TIMEOUT_SECONDS = 8
+  MAX_MESSAGE_BYTES = 64 * 1024 * 1024
+  #
+  # Read exactly one LSP frame. Pipe reads are intentionally byte-oriented:
+  # process scheduling may split a CRLF header or JSON body at any boundary,
+  # so line-oriented reads would intermittently hide framing regressions.
+  def read_message!(io)
+    header = +''
+    Timeout.timeout(READ_TIMEOUT_SECONDS) do
+      header << io.read(1) until header.end_with?("\r\n\r\n")
+      length_line = header.lines.find { |line| line.downcase.start_with?('content-length:') }
+      raise 'missing Content-Length in LSP response' unless length_line
+      length = Integer(length_line.split(':', 2).last.strip)
+      raise "invalid LSP response size: #{length}" if length.negative? || length > MAX_MESSAGE_BYTES
+      body = io.read(length)
+      raise 'truncated LSP response body' unless body && body.bytesize == length
+      JSON.parse(body)
+    end
+  rescue Timeout::Error
+    raise "timed out after #{READ_TIMEOUT_SECONDS}s while waiting for an LSP response"
+  end
+  #
+  # Serialize a JSON-RPC object once, calculate Content-Length in UTF-8 bytes,
+  # and flush so the child receives a complete notification or request without
+  # relying on Ruby's output-buffer timing.
+  def send_message!(io, payload)
+    body = JSON.generate(payload)
+    io.write("Content-Length: #{body.bytesize}\r\n\r\n#{body}")
+    io.flush
+  end
+  #
+  # Exercise initialization, compiler-backed diagnostics, open-buffer symbol
+  # indexing, goto-definition, change synchronization and graceful shutdown.
+  # `environment` is an explicit overlay: source-tree tests pass GROVE_HOME;
+  # installed-runtime tests deliberately pass an empty hash to verify
+  # executable-relative discovery.
+  def assert_protocol!(grove, environment: {}, std_source_suffix: '/std/fs.gv')
+    uri = 'file:///tmp/grove-ci-lsp/main.gv'
+    valid_source = <<~GROVE
+      use std:fs.FileHandle
+
+      fun answer()-> I32 {
+          return 42
+      }
+
+      fun main() {
+          var value = answer()
+          println("{}", value)
+      }
+    GROVE
+    # Replace the declaration rather than the call. The following call then
+    # remains in the document and must receive a real unresolved-name error.
+    invalid_source = valid_source.sub('answer()', 'missing_name()')
+
+    Open3.popen3(environment, grove.to_s, 'server', '--stdio') do |stdin, stdout, stderr, wait|
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 1, method: 'initialize',
+        params: { processId: nil, rootUri: 'file:///tmp/grove-ci-lsp', capabilities: {} }
+      })
+      initialize = read_message!(stdout)
+      capabilities = initialize.dig('result', 'capabilities')
+      unless capabilities && capabilities['definitionProvider'] && capabilities['textDocumentSync'] &&
+             capabilities['signatureHelpProvider'] && capabilities['typeDefinitionProvider'] &&
+             capabilities['implementationProvider'] && capabilities['documentHighlightProvider'] &&
+             capabilities['codeActionProvider']
+        raise 'initialize did not advertise the required Grove intelligence capabilities'
+      end
+      send_message!(stdin, { jsonrpc: '2.0', method: 'initialized', params: {} })
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didOpen',
+        params: { textDocument: { uri: uri, languageId: 'grove', version: 1, text: valid_source } }
+      })
+      first_diagnostics = read_message!(stdout)
+      unless first_diagnostics.dig('params', 'uri') == uri && first_diagnostics.dig('params', 'diagnostics') == []
+        raise "valid source produced unexpected diagnostics: #{first_diagnostics.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 2, method: 'textDocument/definition',
+        params: { textDocument: { uri: uri }, position: { line: 7, character: 18 } }
+      })
+      definition = read_message!(stdout)
+      unless definition['result'].is_a?(Array) && !definition['result'].empty?
+        raise "definition lookup returned no location: #{definition.inspect}"
+      end
+
+      # Signature help and highlights are derived from the indexed declaration,
+      # not a hand-written list of standard APIs.  `answer` is deliberately a
+      # local project symbol so this also works against an installed runtime.
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 10, method: 'textDocument/signatureHelp',
+        params: { textDocument: { uri: uri }, position: { line: 7, character: 23 } }
+      })
+      signature = read_message!(stdout).dig('result', 'signatures').to_a
+      unless signature.any? { |item| item['label'].to_s.start_with?('fun answer(') }
+        raise "signature help did not return answer declaration: #{signature.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 11, method: 'textDocument/documentHighlight',
+        params: { textDocument: { uri: uri }, position: { line: 7, character: 18 } }
+      })
+      highlights = read_message!(stdout)['result'].to_a
+      unless highlights.length >= 2
+        raise "identity-aware document highlights omitted declaration or call: #{highlights.inspect}"
+      end
+
+      # std is declared by CORE-MANIFEST.conf, not inferred from a fixed
+      # installation tree.  The LSP must complete its children, navigate an
+      # import to the manifest-selected file and expose that file's exports.
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 20, method: 'textDocument/completion',
+        params: { textDocument: { uri: uri }, position: { line: 0, character: 8 } }
+      })
+      std_children = read_message!(stdout).dig('result', 'items').to_a
+      unless std_children.any? { |item| item['label'] == 'fs' }
+        raise "use std: completion omitted manifest std module fs: #{std_children.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 21, method: 'textDocument/definition',
+        params: { textDocument: { uri: uri }, position: { line: 0, character: 14 } }
+      })
+      std_definition = read_message!(stdout)['result']
+      std_locations = std_definition.is_a?(Array) ? std_definition : [std_definition].compact
+      unless std_locations.any? { |location| location.dig('uri').to_s.end_with?(std_source_suffix) }
+        raise "use std:fs.FileHandle definition did not resolve to manifest std file: #{std_definition.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 22, method: 'textDocument/completion',
+        params: { textDocument: { uri: uri }, position: { line: 0, character: 11 } }
+      })
+      std_exports = read_message!(stdout).dig('result', 'items').to_a
+      unless std_exports.any? { |item| item['label'] == 'FileHandle' }
+        raise "use std:fs. completion omitted a public export: #{std_exports.inspect}"
+      end
+
+      # The implicit visibility list is read from the prelude path declared in
+      # the same manifest; println must remain available without an explicit
+      # use core:io import.
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 23, method: 'textDocument/completion',
+        params: { textDocument: { uri: uri }, position: { line: 8, character: 11 } }
+      })
+      prelude_items = read_message!(stdout).dig('result', 'items').to_a
+      unless prelude_items.any? { |item| item['label'] == 'println' }
+        raise "prelude completion omitted println: #{prelude_items.inspect}"
+      end
+
+      # Compiler directives are a compiler-owned registry. Completion must
+      # remain available while the directive is incomplete and must not depend
+      # on a duplicate list in the server or extension.
+      directive_source = valid_source + "@[pro\n"
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didChange',
+        params: { textDocument: { uri: uri, version: 2 }, contentChanges: [{ text: directive_source }] }
+      })
+      read_message!(stdout)
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 24, method: 'textDocument/completion',
+        params: { textDocument: { uri: uri }, position: { line: 10, character: 5 } }
+      })
+      directive_items = read_message!(stdout).dig('result', 'items').to_a
+      unless directive_items.any? { |item| item['label'] == 'protocol' && item['insertText'].to_s.start_with?('protocol(') }
+        raise "compiler directive completion omitted protocol: #{directive_items.inspect}"
+      end
+
+      # A comma in a compiler-directive group starts a new directive item.
+      # Completion must use the group grammar, rather than assuming that every
+      # character after `@[` belongs to the first directive.
+      grouped_directive_source = valid_source + "@[abi(\"C\"), wa\n"
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didChange',
+        params: { textDocument: { uri: uri, version: 3 }, contentChanges: [{ text: grouped_directive_source }] }
+      })
+      read_message!(stdout)
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 25, method: 'textDocument/completion',
+        params: { textDocument: { uri: uri }, position: { line: 10, character: 14 } }
+      })
+      grouped_directive_items = read_message!(stdout).dig('result', 'items').to_a
+      unless grouped_directive_items.any? { |item| item['label'] == 'warn' && item['insertText'].to_s.start_with?('warn(') }
+        raise "compiler directive group completion omitted warn: #{grouped_directive_items.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didChange',
+        params: { textDocument: { uri: uri, version: 4 }, contentChanges: [{ text: invalid_source }] }
+      })
+      diagnostics = read_message!(stdout)
+      if diagnostics.dig('params', 'uri') != uri || diagnostics.dig('params', 'diagnostics').to_a.empty?
+        raise "invalid source did not publish diagnostics: #{diagnostics.inspect}"
+      end
+
+      send_message!(stdin, { jsonrpc: '2.0', id: 3, method: 'shutdown', params: nil })
+      shutdown = read_message!(stdout)
+      raise "shutdown did not receive response id 3: #{shutdown.inspect}" unless shutdown['id'] == 3
+      send_message!(stdin, { jsonrpc: '2.0', method: 'exit', params: {} })
+      stdin.close
+      status = wait.value
+      raise "server exited with #{status.exitstatus}; #{stderr.read}" unless status.success?
+    end
+  end
+end
+
+module GroveLspContract
+  module_function
+  #
+  # Exercise source-derived completion where a full compiler AST is not
+  # available yet: chained calls, generic returns, postfix Try extraction,
+  # external methods, `self`, prelude imports and call snippets.  The source is
+  # intentionally incomplete at the requested dots because that is the state
+  # an editor sends while the user is typing.
+  def assert_completion_flow!(grove, environment: {})
+    uri = 'file:///tmp/grove-ci-lsp/completion-flow.gv'
+    source = <<~GROVE
+      struct Node {
+          name: String,
+      }
+
+      fun Node:new(name: String)-> Node {
+          return Node { name: name }
+      }
+
+      fun Node.text(self) -> String {
+          return self.name
+      }
+
+      fun Node.rename(&self, name: String)-> () {
+          self.name = name
+      }
+
+      fun Node.describe(self) -> String {
+          self.
+          return self.text()
+      }
+
+      fun main()-> () {
+          var names = vec("Dorian")
+          var node = Node:new(String:from("n"))
+          names.get(0)?.
+          Node:new(String:from("x")).
+          node.text().
+
+      }
+    GROVE
+
+    position_after = lambda do |fragment|
+      offset = source.index(fragment)
+      raise "completion fixture missing #{fragment.inspect}" unless offset
+      offset += fragment.length
+      before = source[0...offset]
+      { line: before.count("\n"), character: before.length - (before.rindex("\n") || -1) - 1 }
+    end
+
+    Open3.popen3(environment, grove.to_s, 'server', '--stdio') do |stdin, stdout, stderr, wait|
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 101, method: 'initialize',
+        params: { processId: nil, rootUri: nil, capabilities: {} }
+      })
+      initialized = read_message!(stdout)
+      raise "completion-flow initialize failed: #{initialized.inspect}" unless initialized['id'] == 101
+      send_message!(stdin, { jsonrpc: '2.0', method: 'initialized', params: {} })
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didOpen',
+        params: { textDocument: { uri: uri, languageId: 'grove', version: 1, text: source } }
+      })
+      # Incomplete member dots may publish parser diagnostics.  Completion is
+      # expected to remain available even then, so only drain this notification.
+      read_message!(stdout)
+
+      request_completion = lambda do |id, fragment|
+        send_message!(stdin, {
+          jsonrpc: '2.0', id: id, method: 'textDocument/completion',
+          params: { textDocument: { uri: uri }, position: position_after.call(fragment) }
+        })
+        response = read_message!(stdout)
+        raise "completion response id #{id} mismatch: #{response.inspect}" unless response['id'] == id
+        response.dig('result', 'items').to_a
+      end
+
+      try_chain = request_completion.call(102, 'names.get(0)?.')
+      labels = try_chain.map { |item| item['label'] }
+      %w[slice contains len].each do |label|
+        raise "postfix Try chain omitted String##{label}: #{try_chain.inspect}" unless labels.include?(label)
+      end
+      slice = try_chain.find { |item| item['label'] == 'slice' }
+      unless slice && slice['insertText'] == 'slice(${1:start}, ${2:end})' && slice['insertTextFormat'] == 2
+        raise "member call snippet lost source parameter names: #{slice.inspect}"
+      end
+
+      static_chain = request_completion.call(103, 'Node:new(String:from("x")).')
+      static_labels = static_chain.map { |item| item['label'] }
+      %w[name text rename describe].each do |label|
+        raise "static constructor chain omitted Node##{label}: #{static_chain.inspect}" unless static_labels.include?(label)
+      end
+      rename = static_chain.find { |item| item['label'] == 'rename' }
+      unless rename && rename['insertText'] == 'rename(${1:name})' && rename['insertTextFormat'] == 2
+        raise "external method snippet missing: #{rename.inspect}"
+      end
+
+      self_chain = request_completion.call(104, 'self.')
+      self_labels = self_chain.map { |item| item['label'] }
+      %w[name text rename describe].each do |label|
+        raise "self chain omitted Node##{label}: #{self_chain.inspect}" unless self_labels.include?(label)
+      end
+
+      returned_chain = request_completion.call(105, 'node.text().')
+      returned_labels = returned_chain.map { |item| item['label'] }
+      %w[contains slice].each do |label|
+        raise "method-return chain omitted String##{label}: #{returned_chain.inspect}" unless returned_labels.include?(label)
+      end
+
+      implicit = request_completion.call(106, "node.text().\n\n")
+      implicit_labels = implicit.map { |item| item['label'] }
+      %w[Vec vec String Option Result println Display].each do |label|
+        raise "implicit prelude completion omitted #{label}: #{implicit.inspect}" unless implicit_labels.include?(label)
+      end
+
+      send_message!(stdin, { jsonrpc: '2.0', id: 107, method: 'shutdown', params: nil })
+      shutdown = read_message!(stdout)
+      raise "completion-flow shutdown failed: #{shutdown.inspect}" unless shutdown['id'] == 107
+      send_message!(stdin, { jsonrpc: '2.0', method: 'exit', params: {} })
+      stdin.close
+      status = wait.value
+      raise "completion-flow server exited with #{status.exitstatus}; #{stderr.read}" unless status.success?
+    end
+  end
+end
+
+module GroveLspContract
+  module_function
+
+  # Warning policy must be computed from the current open buffer, not from the
+  # last saved file. This proves that `@[warn(...)]` applies lexically and that
+  # a didChange publishes the cleared diagnostic set immediately.
+  def assert_warning_policy!(grove, environment: {})
+    uri = 'file:///tmp/grove-ci-lsp/warning-policy.gv'
+    noisy = <<~GROVE
+      fun main() -> () {
+          var unused_value: I32 = 1
+          return
+          var unreachable_value: I32 = 2
+      }
+    GROVE
+    suppressed = <<~GROVE
+      fun main() -> () {
+          @[warn(unused, unreachable)] {
+              var unused_value: I32 = 1
+              return
+              var unreachable_value: I32 = 2
+          }
+      }
+    GROVE
+    invalid_target = <<~GROVE
+      fun main() -> () {
+          @[abi("C")] {
+              const local: I32 = 10
+          }
+      }
+    GROVE
+
+    Open3.popen3(environment, grove.to_s, 'server', '--stdio') do |stdin, stdout, stderr, wait|
+      send_message!(stdin, {
+        jsonrpc: '2.0', id: 301, method: 'initialize',
+        params: { processId: nil, rootUri: 'file:///tmp/grove-ci-lsp', capabilities: {} }
+      })
+      initialized = read_message!(stdout)
+      raise "warning-policy initialize failed: #{initialized.inspect}" unless initialized['id'] == 301
+      send_message!(stdin, { jsonrpc: '2.0', method: 'initialized', params: {} })
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didOpen',
+        params: { textDocument: { uri: uri, languageId: 'grove', version: 1, text: noisy } }
+      })
+      initial = read_message!(stdout)
+      initial_codes = initial.dig('params', 'diagnostics').to_a.map { |item| item['code'] }
+      unless initial_codes.include?('W101') && initial_codes.include?('W103')
+        raise "open-buffer lint omitted unused or unreachable diagnostics: #{initial.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didChange',
+        params: { textDocument: { uri: uri, version: 2 }, contentChanges: [{ text: suppressed }] }
+      })
+      updated = read_message!(stdout)
+      unless updated.dig('params', 'version') == 2 && updated.dig('params', 'diagnostics') == []
+        raise "scoped warning policy did not clear real-time lint diagnostics: #{updated.inspect}"
+      end
+
+      send_message!(stdin, {
+        jsonrpc: '2.0', method: 'textDocument/didChange',
+        params: { textDocument: { uri: uri, version: 3 }, contentChanges: [{ text: invalid_target }] }
+      })
+      invalid = read_message!(stdout)
+      invalid_codes = invalid.dig('params', 'diagnostics').to_a.map { |item| item['code'] }
+      unless invalid.dig('params', 'version') == 3 && invalid_codes.include?('E270')
+        raise "directive target registry did not reject abi on a lexical block: #{invalid.inspect}"
+      end
+
+      send_message!(stdin, { jsonrpc: '2.0', id: 302, method: 'shutdown', params: nil })
+      shutdown = read_message!(stdout)
+      raise "warning-policy shutdown failed: #{shutdown.inspect}" unless shutdown['id'] == 302
+      send_message!(stdin, { jsonrpc: '2.0', method: 'exit', params: {} })
+      stdin.close
+      status = wait.value
+      raise "warning-policy server exited with #{status.exitstatus}; #{stderr.read}" unless status.success?
+    end
+  end
+end

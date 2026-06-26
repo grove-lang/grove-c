@@ -1,0 +1,29 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+#
+require 'open3'
+require 'tmpdir'
+load File.join(__dir__, '..', 'lib', 'common')
+
+build_dir = GroveCI.parse_build_dir!(ARGV)
+grove = GroveCI.require_grove_binary!(build_dir)
+
+Dir.mktmpdir('grove-ci-target-warning-') do |directory|
+  source = File.join(directory, 'main.gv')
+  File.write(source, <<~GROVE)
+    fun main() {
+        println("target contract")
+    }
+  GROVE
+
+  environment = { 'GROVE_HOME' => GroveCI::ROOT.to_s }
+  stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'run', source, '--no-color')
+  combined = stdout + stderr
+  abort "ci/smoke/no-target-warning: grove run failed:\n#{combined}" unless status.success?
+  abort "ci/smoke/no-target-warning: program output missing\n#{combined}" unless stdout.include?('target contract')
+  if combined.match?(/overriding the module target triple|\[-Woverride-module\]/)
+    abort "ci/smoke/no-target-warning: host object emission overrode the LLVM module target:\n#{combined}"
+  end
+end
+
+puts 'ci/smoke/no-target-warning: ok'

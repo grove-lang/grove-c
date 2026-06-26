@@ -1,0 +1,1041 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:process
+//
+// # Process management
+//
+// Provides typed command construction, spawning, waiting, exit status inspection, environment
+// changes, and process signaling for POSIX hosts.
+//
+// # Scope and invariants
+//
+// Commands use an argv vector and `fork`/`execvp`; they do not invoke a shell. Child configuration
+// is applied after fork so the parent process remains unchanged.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+// Safe process construction for POSIX hosts.
+//
+// Command always uses a real argv vector plus fork + execvp.  It does not
+// invoke a shell.  Child-specific environment and current-directory settings
+// are applied only after fork, so the parent process remains unchanged.
+
+use core:option.Option
+use core:result.Result
+use core:string.String
+use core:mem
+use core:internal:backend:posix_host as posix
+use core:vec.Vec
+use std:types
+
+/// Defines the `ProcessError` data type used by `core:process`.
+///
+/// # Enumeration
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub enum ProcessError {
+    /// The `EmptyProgram` case represented by this enumeration.
+    EmptyProgram,
+
+    /// The `InteriorNul` case represented by this enumeration.
+    InteriorNul,
+
+    /// The `InvalidEnvironmentName` case represented by this enumeration.
+    InvalidEnvironmentName,
+
+    /// The `AllocationFailed` case represented by this enumeration.
+    AllocationFailed,
+
+    /// The `ForkFailed` case represented by this enumeration.
+    ForkFailed(I32),
+
+    /// The `ExecFailed` case represented by this enumeration.
+    ExecFailed(I32),
+
+    /// The `WaitFailed` case represented by this enumeration.
+    WaitFailed(I32),
+
+    /// The `SignalFailed` case represented by this enumeration.
+    SignalFailed(I32),
+
+    /// The `ChildSetupFailed` case represented by this enumeration.
+    ChildSetupFailed(I32),
+}
+
+/// A decoded child-process termination status.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct ExitStatus {
+    /// `raw` is part of this type’s source-level representation.
+    raw: I32,
+
+    /// Creates a value directly from raw components.
+    ///
+    /// # Parameters
+    /// - @param `raw`: A raw platform value.
+    ///
+    /// # Returns
+    /// The `ExitStatus` value produced by this operation.
+    ///
+    /// # Safety
+    /// The caller must ensure that the supplied raw storage remains valid for the returned value
+    /// and that ownership metadata matches the actual allocation.
+    pub fun from_raw(raw: I32)-> ExitStatus {
+        return ExitStatus { raw: raw }
+    }
+    // Normal exits expose their native code; signal termination uses the
+    // conventional 128 + signal representation.
+    /// Returns the raw exit-code component represented by this status.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    pub fun code(self)-> I32 {
+        match self.exit_code() {
+            Option:Some(code) => {
+                return code
+            },
+            Option:None() => {
+                return 128 + self.signal().unwrap()
+            },
+        }
+    }
+
+    /// Returns the exit code when the process exited normally.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<I32>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun exit_code(self)-> Option<I32> {
+        if (self.raw & 127) != 0 {
+            return Option:None()
+        }
+        return Option:Some((self.raw >> 8) & 255)
+    }
+
+    /// Returns true when the process completed with a successful exit status.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun success(self)-> Bool {
+        match self.exit_code() {
+            Option:Some(code) => {
+                return code == 0
+            },
+            Option:None() => {
+                return false
+            },
+        }
+    }
+
+    /// Returns true when the process exited normally.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun exited(self)-> Bool {
+        return (self.raw & 127) == 0
+    }
+
+    /// Returns true when the process ended because of a signal.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun signaled(self)-> Bool {
+        return not self.exited()
+    }
+
+    /// Returns the terminating signal when one is represented by this status.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<I32>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun signal(self)-> Option<I32> {
+        if self.exited() {
+            return Option:None()
+        }
+        return Option:Some(self.raw & 127)
+    }
+}
+
+/// A handle to a started child process.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Child {
+    /// `pid` is part of this type’s source-level representation.
+    pid: I32,
+
+    /// Performs the `id` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    pub fun id(self)-> I32 {
+        return self.pid
+    }
+
+    /// Waits for the child process to finish and returns its exit status.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<ExitStatus, ProcessError>` value describing either the successful operation result
+    /// or a reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun wait(self)-> Result<ExitStatus, ProcessError> {
+        var raw: I32 = 0
+        for _ in 0.. {
+            var rc = posix:wait_for(self.pid, &raw)
+            if rc == self.pid {
+                return Result:Ok(ExitStatus:from_raw(raw))
+            }
+            if rc < 0 {
+                var err = posix:errno()
+                if err != posix:EINTR {
+                    return Result:Err(ProcessError:WaitFailed(err))
+                }
+            } else {
+                return Result:Err(ProcessError:WaitFailed(posix:errno()))
+            }
+        }
+        return Result:Err(ProcessError:WaitFailed(posix:errno()))
+    }
+
+    /// Checks whether the child has finished without blocking.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<Option<ExitStatus>, ProcessError>` value describing either the successful
+    /// operation result or a reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun try_wait(self)-> Result<Option<ExitStatus>, ProcessError> {
+        var raw: I32 = 0
+        var rc = posix:poll_child(self.pid, &raw)
+        if rc == 0 {
+            return Result:Ok(Option:None())
+        }
+        if rc == self.pid {
+            return Result:Ok(Option:Some(ExitStatus:from_raw(raw)))
+        }
+        return Result:Err(ProcessError:WaitFailed(posix:errno()))
+    }
+
+    /// Sends the requested signal to the child process.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `signal`: The operating-system signal number.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun send_signal(self, signal: I32)-> Result<(), ProcessError> {
+        if posix:send_signal(self.pid, signal) != 0 {
+            return Result:Err(ProcessError:SignalFailed(posix:errno()))
+        }
+        return Result:Ok()
+    }
+
+    /// Sends the default termination signal to the child process.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun kill(self)-> Result<(), ProcessError> {
+        return self.send_signal(posix:SIGKILL)
+    }
+}
+
+/// Defines the `Argv` data type used by `core:process`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+///
+/// # Implementation note
+/// This declaration is internal to `core:process`.
+struct Argv {
+    pub ptr: **U8,
+    pub len: USize,
+
+    /// Creates an empty value.
+    ///
+    /// # Returns
+    /// The `Argv` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun empty()-> Argv {
+        return Argv { ptr: 0 as **U8, len: 0 }
+    }
+
+    /// Releases backing storage owned by this value or raw allocation.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Safety
+    /// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+    /// range, alignment, and overlap requirements imposed by the underlying primitive.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun free(&self)-> () {
+        if self.ptr as USize == 0 {
+            return
+        }
+        for i in 0..self.len {
+            if self.ptr[i] as USize != 0 {
+                mem:free(self.ptr[i])
+            }
+        }
+        mem:free(self.ptr as *U8)
+        self.ptr = 0 as **U8
+        self.len = 0
+    }
+}
+
+/// Defines the `ControlPipe` data type used by `core:process`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+///
+/// # Implementation note
+/// This declaration is internal to `core:process`.
+struct ControlPipe {
+    pub reader: I32,
+    pub writer: I32,
+
+    /// Creates the requested resource according to this API.
+    ///
+    /// # Returns
+    /// A `Result<ControlPipe, ProcessError>` value describing either the successful operation
+    /// result or a reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun create()-> Result<ControlPipe, ProcessError> {
+        var words = RawFdPair { first: 0, second: 0 }
+        if posix:create_pipe(&words.first) != 0 {
+            return Result:Err(ProcessError:ForkFailed(posix:errno()))
+        }
+        return Result:Ok(ControlPipe { reader: words.first, writer: words.second })
+    }
+}
+
+/// Defines the `RawFdPair` data type used by `core:process`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+///
+/// # Implementation note
+/// This declaration is internal to `core:process`.
+struct RawFdPair {
+    pub first: I32,
+    pub second: I32,
+}
+
+/// Implements the `child error number` operation used by `core:process`.
+///
+/// # Parameters
+/// - @param `error`: The input used by this operation.
+///
+/// # Returns
+/// The `I32` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:process`.
+fun child_error_number(error: ProcessError)-> I32 {
+    match error {
+        ProcessError:ForkFailed(code) => {
+            return code
+        },
+        ProcessError:ExecFailed(code) => {
+            return code
+        },
+        ProcessError:WaitFailed(code) => {
+            return code
+        },
+        ProcessError:SignalFailed(code) => {
+            return code
+        },
+        ProcessError:ChildSetupFailed(code) => {
+            return code
+        },
+        ProcessError:EmptyProgram() => {
+            return posix:EINVAL
+        },
+        ProcessError:InteriorNul() => {
+            return posix:EINVAL
+        },
+        ProcessError:InvalidEnvironmentName() => {
+            return posix:EINVAL
+        },
+        ProcessError:AllocationFailed() => {
+            return posix:ENOMEM
+        },
+    }
+}
+
+/// Implements the `child failure` operation used by `core:process`.
+///
+/// # Parameters
+/// - @param `fd`: The input used by this operation.
+/// - @param `error`: The input used by this operation.
+/// - @param `code`: An operating-system or process exit code.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:process`.
+fun child_failure(fd: I32, error: ProcessError, code: I32)-> () {
+    var errno_value = child_error_number(error)
+    posix:write_descriptor(fd, (&errno_value) as *U8, types:size_of<I32>())
+    posix:close_descriptor(fd)
+    posix:terminate_child(code)
+}
+
+/// Defines the `EnvironmentChange` data type used by `core:process`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+///
+/// # Implementation note
+/// This declaration is internal to `core:process`.
+struct EnvironmentChange {
+    pub key: String,
+    pub value: Option<String>,
+
+    /// Sets a value in the current configuration or environment context.
+    ///
+    /// # Parameters
+    /// - @param `key`: An environment or lookup key.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    ///
+    /// # Returns
+    /// The `EnvironmentChange` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun set(key: String, value: String)-> EnvironmentChange {
+        return EnvironmentChange { key: key, value: Option:Some(value) }
+    }
+
+    /// Removes a value from the current configuration or environment context.
+    ///
+    /// # Parameters
+    /// - @param `key`: An environment or lookup key.
+    ///
+    /// # Returns
+    /// The `EnvironmentChange` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun remove(key: String)-> EnvironmentChange {
+        return EnvironmentChange { key: key, value: Option:None() }
+    }
+}
+
+/// Implements the `c string` operation used by `core:process`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// A `Result<*U8, ProcessError>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:process`.
+fun c_string(value: String)-> Result<*U8, ProcessError> {
+    if value.contains_byte(0) {
+        return Result:Err(ProcessError:InteriorNul())
+    }
+    var out = mem:alloc_zeroed(value.len() + 1)
+    if out as USize == 0 {
+        return Result:Err(ProcessError:AllocationFailed())
+    }
+    mem:copy_raw(out, value.as_ptr(), value.len())
+    return Result:Ok(out)
+}
+
+/// Implements the `valid environment name` operation used by `core:process`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:process`.
+fun valid_environment_name(value: String)-> Bool {
+    return not value.is_empty() and not value.contains_byte(0) and not value.contains_byte(61)
+}
+
+/// A builder for a POSIX child-process invocation.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Command {
+    /// `program` is part of this type’s source-level representation.
+    program: String,
+
+    /// `arguments` is part of this type’s source-level representation.
+    arguments: Vec<String>,
+
+    /// `environment` is part of this type’s source-level representation.
+    environment: Vec<EnvironmentChange>,
+
+    /// `working_dir` is part of this type’s source-level representation.
+    working_dir: Option<String>,
+
+    /// `clear_environment` is part of this type’s source-level representation.
+    clear_environment: Bool,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Parameters
+    /// - @param `program[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Command` value produced by this operation.
+    pub fun new(program[]: U8)-> Command {
+        return Command {
+            program: String:from(program),
+            arguments: Vec<String>:new(),
+            environment: Vec<EnvironmentChange>:new(),
+            working_dir: Option:None(),
+            clear_environment: false,
+        }
+    }
+
+    /// Performs the `from string` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `program`: The program path or name to execute.
+    ///
+    /// # Returns
+    /// The `Command` value produced by this operation.
+    pub fun from_string(program: String)-> Command {
+        return Command {
+            program: program,
+            arguments: Vec<String>:new(),
+            environment: Vec<EnvironmentChange>:new(),
+            working_dir: Option:None(),
+            clear_environment: false,
+        }
+    }
+
+    /// Returns the configured program value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun program(self)-> String {
+        return self.program
+    }
+
+    /// Performs the `arg count` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun arg_count(self)-> USize {
+        return self.arguments.len()
+    }
+
+    /// Performs the `env count` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun env_count(self)-> USize {
+        return self.environment.len()
+    }
+
+    /// Performs the `clears environment` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun clears_environment(self)-> Bool {
+        return self.clear_environment
+    }
+
+    /// Performs the `current dir value` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<String>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun current_dir_value(self)-> Option<String> {
+        return self.working_dir
+    }
+    // Result is intentional: builders do not hide allocation or NUL failures.
+    /// Adds one argument to the command.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `value[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun arg(&self, value[]: U8)-> Result<(), ProcessError> {
+        var item = String:from(value)
+        if item.contains_byte(0) {
+            return Result:Err(ProcessError:InteriorNul())
+        }
+        match self.arguments.push(item) {
+            Result:Ok() => {
+                return Result:Ok()
+            },
+            Result:Err(_) => {
+                return Result:Err(ProcessError:AllocationFailed())
+            },
+        }
+    }
+
+    /// Returns or adds command-line arguments according to this API context.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `values[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun args(&self, values[]: String)-> Result<(), ProcessError> {
+        for i in 0..values.len() {
+            if values[i].contains_byte(0) {
+                return Result:Err(ProcessError:InteriorNul())
+            }
+            match self.arguments.push(values[i]) {
+                Result:Ok() => {},
+                Result:Err(_) => {
+                    return Result:Err(ProcessError:AllocationFailed())
+                },
+            }
+        }
+        return Result:Ok()
+    }
+
+    /// Removes all configured command arguments.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    pub fun clear_args(&self)-> () {
+        self.arguments.clear()
+    }
+    // Configure only the child.  The parent environment is never changed.
+    /// Adds or replaces an environment-variable change for the child process.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `key[]`: The input used by this operation.
+    /// - @param `value[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun env(&self, key[]: U8, value[]: U8)-> Result<(), ProcessError> {
+        var name = String:from(key)
+        var contents = String:from(value)
+        if not valid_environment_name(name) {
+            return Result:Err(ProcessError:InvalidEnvironmentName())
+        }
+        if contents.contains_byte(0) {
+            return Result:Err(ProcessError:InteriorNul())
+        }
+        match self.environment.push(EnvironmentChange:set(name, contents)) {
+            Result:Ok() => {
+                return Result:Ok()
+            },
+            Result:Err(_) => {
+                return Result:Err(ProcessError:AllocationFailed())
+            },
+        }
+    }
+
+    /// Removes an environment-variable key from the child process configuration.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `key[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun env_remove(&self, key[]: U8)-> Result<(), ProcessError> {
+        var name = String:from(key)
+        if not valid_environment_name(name) {
+            return Result:Err(ProcessError:InvalidEnvironmentName())
+        }
+        match self.environment.push(EnvironmentChange:remove(name)) {
+            Result:Ok() => {
+                return Result:Ok()
+            },
+            Result:Err(_) => {
+                return Result:Err(ProcessError:AllocationFailed())
+            },
+        }
+    }
+    // Equivalent to Rust Command::env_clear: discard inherited variables and
+    // earlier explicit changes. Later env() calls create the new child env.
+    /// Configures the child process to begin with an empty environment.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    pub fun env_clear(&self)-> () {
+        self.clear_environment = true
+        self.environment.clear()
+    }
+
+    /// Returns or configures the current directory according to this API context.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `path[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun current_dir(&self, path[]: U8)-> Result<(), ProcessError> {
+        var value = String:from(path)
+        if value.is_empty() or value.contains_byte(0) {
+            return Result:Err(ProcessError:InteriorNul())
+        }
+        self.working_dir = Option:Some(value)
+        return Result:Ok()
+    }
+
+    /// Removes the configured child working directory.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    pub fun clear_current_dir(&self)-> () {
+        self.working_dir = Option:None()
+    }
+
+    /// Implements the `build argv` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<Argv, ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun build_argv(self)-> Result<Argv, ProcessError> {
+        if self.program.is_empty() {
+            return Result:Err(ProcessError:EmptyProgram())
+        }
+        var count = self.arguments.len() + 1
+        var bytes = (count + 1) * types:size_of<*U8>()
+        var raw = mem:alloc_zeroed(bytes)
+        if raw as USize == 0 {
+            return Result:Err(ProcessError:AllocationFailed())
+        }
+        var out = Argv { ptr: raw as **U8, len: count }
+        match c_string(self.program) {
+            Result:Ok(program) => {
+                out.ptr[0] = program
+            },
+            Result:Err(err) => {
+                out.free()
+                return Result:Err(err)
+            },
+        }
+        for i in 0..self.arguments.len() {
+            match c_string(self.arguments.at(i)) {
+                Result:Ok(value) => {
+                    out.ptr[i + 1] = value
+                },
+                Result:Err(err) => {
+                    out.free()
+                    return Result:Err(err)
+                },
+            }
+        }
+        return Result:Ok(out)
+    }
+    // Runs in the forked child.  Any setup failure exits 126, the conventional
+    // "found but could not execute" status; exec lookup failure exits 127.
+    /// Implements the `configure child` operation used by `core:process`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<(), ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:process`.
+    fun configure_child(self)-> Result<(), ProcessError> {
+        if self.clear_environment {
+            if posix:clear_environment() != 0 {
+                return Result:Err(ProcessError:ChildSetupFailed(posix:errno()))
+            }
+        }
+        for i in 0..self.environment.len() {
+            var change = self.environment.at(i)
+            match c_string(change.key) {
+                Result:Err(err) => {
+                    return Result:Err(err)
+                },
+                Result:Ok(c_key) => {
+                    match change.value {
+                        Option:None() => {
+                            var rc = posix:remove_environment(c_key)
+                            var err = posix:errno()
+                            mem:free(c_key)
+                            if rc != 0 {
+                                return Result:Err(ProcessError:ChildSetupFailed(err))
+                            }
+                        },
+                        Option:Some(value) => {
+                            match c_string(value) {
+                                Result:Err(err) => {
+                                    mem:free(c_key)
+                                    return Result:Err(err)
+                                },
+                                Result:Ok(c_value) => {
+                                    var rc = posix:set_environment(c_key, c_value, 1)
+                                    var err = posix:errno()
+                                    mem:free(c_key)
+                                    mem:free(c_value)
+                                    if rc != 0 {
+                                        return Result:Err(ProcessError:ChildSetupFailed(err))
+                                    }
+                                },
+                            }
+                        },
+                    }
+                },
+            }
+        }
+        match self.working_dir {
+            Option:None() => {},
+            Option:Some(path) => {
+                match c_string(path) {
+                    Result:Err(err) => {
+                        return Result:Err(err)
+                    },
+                    Result:Ok(c_path) => {
+                        var rc = posix:change_directory(c_path)
+                        var err = posix:errno()
+                        mem:free(c_path)
+                        if rc != 0 {
+                            return Result:Err(ProcessError:ChildSetupFailed(err))
+                        }
+                    },
+                }
+            },
+        }
+        return Result:Ok()
+    }
+
+    /// Starts the configured program as a child process.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<Child, ProcessError>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun spawn(self)-> Result<Child, ProcessError> {
+        match self.build_argv() {
+            Result:Err(err) => {
+                return Result:Err(err)
+            },
+            Result:Ok(argv) => {
+                match ControlPipe:create() {
+                    Result:Err(err) => {
+                        argv.free()
+                        return Result:Err(err)
+                    },
+                    Result:Ok(control) => {
+                        var child = posix:launch_child()
+                        if child < 0 {
+                            var err = posix:errno()
+                            posix:close_descriptor(control.reader)
+                            posix:close_descriptor(control.writer)
+                            argv.free()
+                            return Result:Err(ProcessError:ForkFailed(err))
+                        }
+                        if child == 0 {
+                            posix:close_descriptor(control.reader)
+                            if posix:descriptor_close_on_exec(control.writer) != 0 {
+                                child_failure(control.writer, ProcessError:ChildSetupFailed(posix:errno()), 126)
+                            }
+                            match self.configure_child() {
+                                Result:Ok() => {},
+                                Result:Err(err) => {
+                                    child_failure(control.writer, err, 126)
+                                },
+                            }
+                            posix:execute_path(argv.ptr[0], argv.ptr)
+                            child_failure(control.writer, ProcessError:ExecFailed(posix:errno()), 127)
+                        }
+                        posix:close_descriptor(control.writer)
+                        var child_errno: I32 = 0
+                        var received = posix:read_descriptor(control.reader, (&child_errno) as *U8, types:size_of<I32>())
+                        posix:close_descriptor(control.reader)
+                        argv.free()
+                        if received > 0 {
+                            var failed = Child { pid: child }
+                            failed.wait()
+                            return Result:Err(ProcessError:ExecFailed(child_errno))
+                        }
+                        if received < 0 {
+                            return Result:Err(ProcessError:ForkFailed(posix:errno()))
+                        }
+                        return Result:Ok(Child { pid: child })
+                    },
+                }
+            },
+        }
+    }
+
+    /// Runs the configured program and returns its exit status.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<ExitStatus, ProcessError>` value describing either the successful operation result
+    /// or a reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun status(self)-> Result<ExitStatus, ProcessError> {
+        match self.spawn() {
+            Result:Ok(child) => {
+                return child.wait()
+            },
+            Result:Err(err) => {
+                return Result:Err(err)
+            },
+        }
+    }
+
+    /// Runs the configured program and waits for it to finish.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<ExitStatus, ProcessError>` value describing either the successful operation result
+    /// or a reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun run(self)-> Result<ExitStatus, ProcessError> {
+        return self.status()
+    }
+}

@@ -1,0 +1,244 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:math
+//
+// # Mathematics
+//
+// Provides mathematical constants and helpers for common scalar operations.
+//
+// # Scope and invariants
+//
+// Floating-point behavior follows the platform and compiler intrinsic semantics exposed by Grove.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:types.Number
+use core:types.Integer
+use core:types.Signed
+use core:types.Float
+
+pub const PI: F64 = 3.141592653589793
+
+pub const TAU: F64 = 6.283185307179586
+
+pub const HALF_PI: F64 = 1.5707963267948966
+
+pub const E: F64 = 2.718281828459045
+
+/// Returns the absolute value of this signed number.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `T` value produced by this operation.
+pub fun abs<T: Signed>(value: T)-> T {
+    if value < 0 {
+        return -value
+    }
+    return value
+}
+
+/// Returns the smaller of this value and the supplied value.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+///
+/// # Returns
+/// The `T` value produced by this operation.
+pub fun min<T: Number>(a: T, b: T)-> T {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+/// Returns the larger of this value and the supplied value.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+///
+/// # Returns
+/// The `T` value produced by this operation.
+pub fun max<T: Number>(a: T, b: T)-> T {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+/// Constrains this value to the inclusive bounds supplied by the caller.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `low`: The inclusive lower bound.
+/// - @param `high`: The inclusive upper bound.
+///
+/// # Returns
+/// The `T` value produced by this operation.
+pub fun clamp<T: Number>(value: T, low: T, high: T)-> T {
+    if value < low {
+        return low
+    }
+    if value > high {
+        return high
+    }
+    return value
+}
+
+/// Returns true when this value lies within the supplied inclusive bounds.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `low`: The inclusive lower bound.
+/// - @param `high`: The inclusive upper bound.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+pub fun between<T: Number>(value: T, low: T, high: T)-> Bool {
+    return value >= low and value <= high
+}
+
+/// Returns true when this integer has an even remainder modulo two.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+pub fun is_even<T: Integer>(value: T)-> Bool {
+    return value % 2 == 0
+}
+
+/// Returns true when this integer has an odd remainder modulo two.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+pub fun is_odd<T: Integer>(value: T)-> Bool {
+    return value % 2 != 0
+}
+
+/// Performs the `gcd u64` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun gcd_u64(a: U64, b: U64)-> U64 {
+    var x = a
+    var y = b
+    for _ in 0..128 {
+        if y != 0 {
+            var t = y
+            y = x % y
+            x = t
+        }
+    }
+    return x
+}
+
+/// Performs the `lcm u64` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun lcm_u64(a: U64, b: U64)-> U64 {
+    if a == 0 or b == 0 {
+        return 0
+    }
+    return (a / gcd_u64(a, b)) * b
+}
+
+/// Performs the `pow i32` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `base`: The input used by this operation.
+/// - @param `exp`: The input used by this operation.
+///
+/// # Returns
+/// The `I32` value produced by this operation.
+pub fun pow_i32(base: I32, exp: U32)-> I32 {
+    var out: I32 = 1
+    for i in 0..exp {
+        if i < exp {
+            out *= base
+        }
+    }
+    return out
+}
+
+/// Performs the `pow u64` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `base`: The input used by this operation.
+/// - @param `exp`: The input used by this operation.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun pow_u64(base: U64, exp: U32)-> U64 {
+    var out: U64 = 1
+    for i in 0..exp {
+        if i < exp {
+            out *= base
+        }
+    }
+    return out
+}
+
+/// Performs the `lerp f64` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+/// - @param `t`: The interpolation factor.
+///
+/// # Returns
+/// The `F64` value produced by this operation.
+pub fun lerp_f64(a: F64, b: F64, t: F64)-> F64 {
+    return a + (b - a) * t
+}
+
+/// Performs the `inverse lerp f64` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `F64` value produced by this operation.
+pub fun inverse_lerp_f64(a: F64, b: F64, value: F64)-> F64 {
+    if a == b {
+        return 0.0
+    }
+    return (value - a) / (b - a)
+}
+
+/// Performs the `wrap u64` operation used by `core:math`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `max`: The upper range bound.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun wrap_u64(value: U64, max: U64)-> U64 {
+    if max == 0 {
+        return 0
+    }
+    return value % max
+}

@@ -1,0 +1,10 @@
+use std:arena.Arena
+fun main()-> I32 {
+    var arena = Arena:new()
+    var bytes = arena.alloc(8, 8).unwrap()
+    bytes[0] = 1
+    if bytes[0] != 1 { return 1 }
+    arena.reset()
+    arena.free()
+    return 0
+}

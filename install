@@ -1,0 +1,353 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Grove installation entry point.
+#
+# Run it directly through its Ruby shebang:
+#   sudo ./install
+#   ./install --prefix "$HOME/.local"
+#
+# The work performed is deliberately limited and ordered:
+#   1. audit build dependencies through `sh ./dependencies.sh`;
+#   2. configure and compile Grove unless --skip-build is selected;
+#   3. copy CMake's declared installation set into the chosen prefix;
+#   4. validate the installed runtime with `gvc toolchain doctor`;
+#   5. optionally start the separate, unprivileged editor-integrations helper.
+#
+# Every external command is represented as an argument array. There is no
+# shell interpolation or hidden privilege escalation. The optional editor
+# helper starts only after the system installation is complete and validated;
+# when this program was invoked through sudo, its child receives the original
+# desktop user's uid/gid and HOME instead of root's environment.
+
+require 'etc'
+require 'optparse'
+require 'pathname'
+require 'shellwords'
+
+ROOT = Pathname.new(File.realpath(__dir__)).freeze
+DEFAULT_PREFIX = Pathname.new('/usr').freeze
+
+# Echo exactly what will run, using shell escaping only for display. `system`
+# receives the unmodified argument list, so spaces in a prefix or build path do
+# not alter the command structure.
+def run!(argv, chdir: ROOT, env: {})
+  words = argv.map(&:to_s)
+  puts "+ #{Shellwords.join(words)}"
+  # Ruby overlays this hash on the inherited environment. Passing nil for a
+  # key removes it in the child, which lets post-install verification prove
+  # executable-relative runtime discovery instead of accidentally succeeding
+  # because the installer process inherited GROVE_HOME from a developer shell.
+  ok = system(env, *words, chdir: chdir.to_s)
+  status = $? ? $?.exitstatus : nil
+  abort "install: command failed#{status ? " (status #{status})" : ''}" unless ok
+end
+
+# Resolve a path without requiring it to exist. Prefixes such as ~/.local are
+# commonly created by CMake during installation, so existence is checked only
+# on the nearest parent that already exists.
+def absolute_path(value)
+  Pathname.new(File.expand_path(value))
+end
+
+def nearest_existing_parent(path)
+  cursor = path
+  cursor = cursor.parent until cursor.exist? || cursor == cursor.parent
+  cursor
+end
+
+# Avoid a late, opaque CMake failure when a non-root invocation targets /usr or
+# another protected prefix. A user-writable prefix remains fully supported.
+def require_prefix_permission!(prefix)
+  return if Process.euid.zero?
+
+  parent = nearest_existing_parent(prefix)
+  return if File.writable?(parent.to_s)
+
+  abort <<~MESSAGE
+    install: cannot write to #{prefix}
+    Run `sudo ./install` for a system prefix, or choose a user-writable prefix:
+      ./install --prefix "$HOME/.local"
+  MESSAGE
+end
+
+def prompt_prefix
+  return DEFAULT_PREFIX unless $stdin.tty?
+
+  print "Install prefix [#{DEFAULT_PREFIX}]: "
+  answer = $stdin.gets
+  return DEFAULT_PREFIX if answer.nil? || answer.strip.empty?
+
+  absolute_path(answer.strip)
+end
+
+options = {
+  prefix: nil,
+  build_dir: nil,
+  build_type: 'Release',
+  generator: 'make',
+  skip_build: false,
+  skip_dependencies: false,
+  jobs: nil,
+  editor_integration: nil
+}
+
+parser = OptionParser.new do |opts|
+  opts.banner = <<~USAGE
+    Usage: ./install [options]
+
+    Build and install Grove. The default prefix is /usr.
+    Build generator choices are make (default) and ninja.
+  USAGE
+
+  opts.on('--prefix DIR', 'installation prefix; default: /usr') { |value| options[:prefix] = absolute_path(value) }
+  opts.on('--build-dir DIR', 'CMake build directory; relative paths use the repository root') { |value| options[:build_dir] = value }
+  opts.on('--generator NAME', %w[make ninja], 'build generator: make (default) or ninja') { |value| options[:generator] = value }
+  opts.on('--release', 'build Release artifacts before installation (the default)') { options[:build_type] = 'Release' }
+  opts.on('--debug', 'build Debug artifacts before installation') { options[:build_type] = 'Debug' }
+  opts.on('--jobs COUNT', Integer, 'parallel build jobs forwarded to the selected build program') do |value|
+    raise OptionParser::InvalidArgument, 'COUNT must be greater than zero' if value <= 0
+    options[:jobs] = value
+  end
+  opts.on('--skip-build', 'install an already configured and built directory') { options[:skip_build] = true }
+  opts.on('--skip-dependencies', 'skip ./dependencies.sh; intended only for controlled environments') { options[:skip_dependencies] = true }
+  opts.on('--with-editor-integration', 'run scripts/extension-install after a successful install') { options[:editor_integration] = true }
+  opts.on('--without-editor-integration', 'do not prompt for editor integration') { options[:editor_integration] = false }
+  opts.on('-h', '--help', 'print this help') { puts opts; exit 0 }
+end
+
+begin
+  parser.parse!
+  abort "install: unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
+rescue OptionParser::ParseError => error
+  warn "install: #{error.message}"
+  warn parser
+  exit 2
+end
+
+
+# Read only y/yes as consent. Installation must not accidentally start an
+# editor package workflow just because a CI pipe supplies arbitrary text.
+def affirmative?(value)
+  %w[y yes].include?(value.to_s.strip.downcase)
+end
+
+# A desktop editor must run as its desktop user. sudo sets SUDO_UID/SUDO_GID and
+# SUDO_USER specifically for this boundary; without them (for example `su -c`)
+# we deliberately refuse to guess an account. Normal non-root installs use the
+# invoking account directly.
+def desktop_user_context
+  if Process.euid.zero?
+    uid = Integer(ENV.fetch('SUDO_UID'))
+    gid = Integer(ENV.fetch('SUDO_GID'))
+    account = Etc.getpwuid(uid)
+    { uid: uid, gid: gid, user: ENV.fetch('SUDO_USER', account.name), home: account.dir, shell: account.shell }
+  else
+    account = Etc.getpwuid(Process.uid)
+    { uid: Process.uid, gid: Process.gid, user: account.name, home: account.dir, shell: account.shell }
+  end
+rescue KeyError, ArgumentError, Etc::Passwd::NotFoundError
+  nil
+end
+
+# Start from the real desktop account's known identity rather than inheriting
+# root's HOME or XDG directories. Display/session variables are copied only if
+# already present, because they identify an existing GUI session but do not
+# execute any code. The helper itself still refuses uid 0 as a second guard.
+def desktop_environment(context)
+  environment = {
+    'HOME' => context.fetch(:home),
+    'USER' => context.fetch(:user),
+    'LOGNAME' => context.fetch(:user),
+    'SHELL' => context.fetch(:shell),
+    'PATH' => [File.join(context.fetch(:home), '.local', 'bin'), ENV.fetch('PATH', '/usr/local/bin:/usr/bin:/bin')].join(File::PATH_SEPARATOR),
+    # Process.spawn accepts nil values to remove inherited variables.  The
+    # child already has the original uid/gid, so retaining sudo metadata would
+    # only make its environment misleading to editor or package tooling.
+    'SUDO_COMMAND' => nil,
+    'SUDO_GID' => nil,
+    'SUDO_UID' => nil,
+    'SUDO_USER' => nil
+  }
+  %w[LANG LC_ALL LC_CTYPE TERM COLORTERM DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_CURRENT_DESKTOP XDG_DATA_HOME XDG_CONFIG_HOME XDG_RUNTIME_DIR].each do |name|
+    environment[name] = ENV[name] if ENV.key?(name) && !ENV[name].to_s.empty?
+  end
+  runtime_dir = "/run/user/#{context.fetch(:uid)}"
+  environment['XDG_RUNTIME_DIR'] ||= runtime_dir if File.directory?(runtime_dir)
+  environment
+end
+
+def prompt_editor_integration
+  return false unless $stdin.tty? && $stdout.tty?
+
+  print 'Install a Grove editor integration now? [y/N] '
+  affirmative?($stdin.gets)
+end
+
+# The successful compiler installation is never rolled back when an optional
+# editor integration fails. The child owns package/build/editor errors and its
+# status is reported honestly; Grove's system runtime is already usable.
+def run_editor_integration!
+  script = ROOT.join('scripts', 'extension-install')
+  abort "install: missing editor integration helper: #{script}" unless script.file? && script.executable?
+
+  context = desktop_user_context
+  unless context
+    warn 'install: editor integration was skipped because no original desktop user was available.'
+    warn "install: run #{script} later as the user who owns the editor profile."
+    return
+  end
+
+  environment = desktop_environment(context)
+  puts "install: starting editor integration as #{context.fetch(:user)} (uid #{context.fetch(:uid)})"
+  pid = Process.spawn(
+    environment,
+    script.to_s,
+    chdir: ROOT.to_s,
+    in: $stdin,
+    out: $stdout,
+    err: $stderr,
+    uid: context.fetch(:uid),
+    gid: context.fetch(:gid),
+    close_others: false
+  )
+  _pid, status = Process.wait2(pid)
+  return if status.success?
+
+  warn "install: Grove itself is installed; editor integration exited with status #{status.exitstatus}."
+  warn "install: retry it as the desktop user with: #{script}"
+end
+
+abort 'install: Grove source installs currently require Linux' unless RUBY_PLATFORM.include?('linux')
+prefix = options[:prefix] || prompt_prefix
+
+# A Ninja build uses a private default directory so it cannot collide with a
+# Make cache. Passing --build-dir always takes precedence over this convention.
+default_build_dir = options[:generator] == 'ninja' ? 'build/ninja' : 'build'
+build_dir = Pathname.new(options[:build_dir] || default_build_dir)
+build_dir = ROOT.join(build_dir) unless build_dir.absolute?
+build_dir = build_dir.expand_path.cleanpath
+
+# Dependency installation, if needed, happens before writing to the Grove
+# prefix. dependencies.sh owns package-manager handling and its own consent.
+run!(['sh', ROOT.join('dependencies.sh').to_s]) unless options[:skip_dependencies]
+require_prefix_permission!(prefix)
+
+unless options[:skip_build]
+  build_program = options[:generator] == 'ninja' ? ROOT.join('build-scripts', 'ninja') : ROOT.join('bootstrap')
+  build_command = [build_program.to_s, '--build-dir', build_dir.to_s]
+  build_command << (options[:build_type] == 'Release' ? '--release' : '--debug')
+  build_command += ['--jobs', options[:jobs].to_s] if options[:jobs]
+  run!(['ruby', *build_command])
+end
+
+expected_grove = build_dir.join('bin', 'grove')
+expected_gvc = build_dir.join('bin', 'gvc')
+unless expected_grove.file? && expected_gvc.file?
+  abort <<~MESSAGE
+    install: no complete Grove build exists under #{build_dir}/bin
+    Remove --skip-build or rebuild with:
+      #{options[:generator] == 'ninja' ? './build-scripts/ninja' : './bootstrap'} --build-dir #{build_dir}
+  MESSAGE
+end
+
+# The runtime is the installed product.  Do not report success merely because
+# CMake copied the launchers: verify the registry, manifest, implicit prelude,
+# explicit std root, target executable and cache directory that every user
+# command depends on.  This deliberately names <prefix>/lib/grove for Linux
+# system installs; with the default prefix /usr that is exactly /usr/lib/grove.
+def read_assignment(path, name)
+  File.foreach(path) do |line|
+    text = line.sub(/#.*/, '').strip
+    next if text.empty?
+    match = text.match(/\A#{Regexp.escape(name)}\s*=\s*["']?([^"'\s]+)["']?\s*\z/)
+    return match[1] if match
+  end
+  nil
+end
+
+def verify_runtime_install!(prefix)
+  runtime = prefix.join('lib', 'grove')
+  registry = runtime.join('toolchain', 'DEFAULT.conf')
+  abort "install: missing Grove runtime registry: #{registry}" unless registry.file?
+
+  profile = read_assignment(registry, 'default')
+  abort "install: #{registry} does not declare default = \"<toolchain>\"" if profile.nil? || profile.empty?
+
+  core = runtime.join('toolchain', profile, 'core')
+  manifest = core.join('CORE-MANIFEST.conf')
+  abort "install: missing selected core manifest: #{manifest}" unless manifest.file?
+  prelude = read_assignment(manifest, 'prelude') || 'prelude.gv'
+  std = read_assignment(manifest, 'std') || 'std'
+  target = read_assignment(manifest, 'target')
+  abort "install: #{manifest} does not declare target = \"<triple>\"" if target.nil? || target.empty?
+
+  required = {
+    'runtime root' => runtime,
+    'prelude' => core.join(prelude),
+    'std root' => core.join(std),
+    'target root' => runtime.join('targets', target),
+    'cache root' => runtime.join('.cache'),
+    'target gvc' => runtime.join('targets', target, 'bin', 'gvc'),
+    'launcher grove' => prefix.join('bin', 'grove'),
+    'launcher gvc' => prefix.join('bin', 'gvc')
+  }
+  required.each do |label, location|
+    abort "install: installation is incomplete; missing #{label}: #{location}" unless location.exist?
+  end
+  [runtime, target]
+end
+
+# Every discovery variable is removed for this acceptance check.  A successful
+# doctor therefore proves the exact installed layout, including /usr/lib/grove
+# when the default /usr prefix was chosen, rather than a source checkout or a
+# stale shell export.
+def clean_runtime_environment
+  {
+    'GROVE_HOME' => nil,
+    'GROVE_TOOLCHAIN' => nil,
+    'GROVE_CORE_MANIFEST' => nil,
+    'GROVE_TARGET_ROOT' => nil
+  }
+end
+
+run!(['cmake', '--install', build_dir.to_s, '--prefix', prefix.to_s])
+runtime_root, installed_target = verify_runtime_install!(prefix)
+installed_gvc = prefix.join('bin', 'gvc')
+installed_grove = prefix.join('bin', 'grove')
+runtime_gvc = runtime_root.join('targets', installed_target, 'bin', 'gvc')
+
+# Test both physical locations. The target executable proves manifest discovery
+# inside the runtime; the /usr/bin-style launcher proves symlink/prefix discovery
+# used by a normal `gvc compile` from PATH.
+run!([runtime_gvc.to_s, 'toolchain', 'doctor', '--no-color'], env: clean_runtime_environment)
+run!([installed_gvc.to_s, 'toolchain', 'doctor', '--no-color'], env: clean_runtime_environment)
+run!([installed_grove.to_s, 'toolchain', 'doctor', '--no-color'], env: clean_runtime_environment)
+
+# A previous archive used /usr/local by default.  That old launcher can occur
+# before /usr/bin in PATH and make a fresh /usr/lib/grove installation look
+# broken even though the new tree passed every check above. Do not delete a
+# user-managed executable automatically; instead identify the exact shadowing
+# path so the owner can remove or replace only that old Grove installation.
+def warn_if_path_shadows_install(prefix, installed_grove, installed_gvc)
+  bin = prefix.join('bin').to_s
+  path_entries = ENV.fetch('PATH', '').split(File::PATH_SEPARATOR)
+  installed_index = path_entries.index(bin)
+  return if installed_index.nil?
+
+  { 'grove' => installed_grove, 'gvc' => installed_gvc }.each do |name, expected|
+    winner = path_entries.take(installed_index).map { |entry| File.join(entry, name) }
+                         .find { |candidate| File.file?(candidate) && File.executable?(candidate) }
+    next unless winner
+    warn "install: PATH resolves #{name} to #{winner} before #{expected}"
+    warn "install: that older launcher can shadow this #{prefix}/lib/grove runtime."
+  end
+end
+
+warn_if_path_shadows_install(prefix, installed_grove, installed_gvc)
+puts "installed Grove runtime: #{runtime_root}"
+puts "commands: #{installed_grove} and #{installed_gvc}"
+
+wants_editor_integration = options[:editor_integration]
+wants_editor_integration = prompt_editor_integration if wants_editor_integration.nil?
+run_editor_integration! if wants_editor_integration

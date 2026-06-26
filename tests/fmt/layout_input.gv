@@ -1,0 +1,18 @@
+use core:vec.{Vec,vec}
+use std:fs.*
+use x.symbol
+fun test<T,E>(x:T)->Result<T,E>{
+var a=x?
+io:println("{}",a)
+if a>0?true:false{
+return Result:Ok(a)
+}else{return Result:Err(0)}
+}
+impl<T,E> Try for Result<T,E>{
+type Output=T
+type Residual=ResultResidual<E>
+fun branch(self)->ControlFlow<Self:Residual,Self:Output>{return match self{Result:Ok(value)=>ControlFlow:Continue(value),Result:Err(err)=>ControlFlow:Break(ResultResidual:Err(err))}}
+}
+impl<T,E> FromResidual<ResultResidual<E>> for Result<T,E>{
+fun from_residual(residual:ResultResidual<E>)->Result<T,E>{return Result:Err(0)}
+}

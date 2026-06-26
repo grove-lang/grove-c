@@ -1,0 +1,72 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:streams
+//
+// Target I/O backend. Owns descriptor identities, Linux result conventions,
+// EINTR retry and partial-write completion. Public core:io owns File and API
+// ergonomics; it never needs syscall numbers or ABI arguments.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:internal:syscall
+use core:internal:linux
+
+pub struct StandardStreams {
+    pub input: I32,
+    pub output: I32,
+    pub error: I32,
+}
+
+pub fun standard_streams()-> StandardStreams {
+    var fds = linux:Fd:get()
+    return StandardStreams { input: fds.stdin, output: fds.stdout, error: fds.stderr }
+}
+
+pub fun read_into(fd: I32, ptr: *U8, len: USize)-> Result<USize, String> {
+    var sys = linux:Sysno:get()
+    var count = syscall:syscall3(sys.read, fd as I64, ptr as I64, len as I64)
+    if count < 0 {
+        return Result:Err(String:from("read failed"))
+    }
+    return Result:Ok(count as USize)
+}
+
+pub fun read(fd: I32, buffer[]: U8)-> Result<USize, String> {
+    return read_into(fd, buffer.ptr, buffer.len())
+}
+
+pub fun write_once(fd: I32, bytes[]: U8)-> Result<USize, String> {
+    var sys = linux:Sysno:get()
+    var count = syscall:syscall3(sys.write, fd as I64, bytes.ptr as I64, bytes.len() as I64)
+    if count < 0 {
+        return Result:Err(String:from("write failed"))
+    }
+    return Result:Ok(count as USize)
+}
+
+pub fun write_all(fd: I32, bytes[]: U8)-> Result<(), String> {
+    var sys = linux:Sysno:get()
+    var offset: USize = 0
+    for _ in 0.. {
+        if offset == bytes.len() {
+            return Result:Ok()
+        }
+        var written = syscall:syscall3(
+            sys.write,
+            fd as I64,
+            (bytes.ptr + offset) as I64,
+            (bytes.len() - offset) as I64,
+        )
+        if written == -linux:EINTR {
+        } else if written <= 0 {
+            return Result:Err(String:from("write failed"))
+        } else {
+            offset += written as USize
+        }
+    }
+}
+
+pub fun terminate(code: I32)-> () {
+    var sys = linux:Sysno:get()
+    syscall:syscall1(sys.exit, code as I64)
+}

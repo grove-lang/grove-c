@@ -1,0 +1,43 @@
+use std:json
+use std:fs
+
+fun main()-> I32 {
+    var source = str("{\"name\":\"Beam\",\"ok\":true,\"values\":[1,-2,3.5],\"music\":\"\\uD834\\uDD1E\"}")
+    var root = json:parse(source).unwrap()
+    var object = json:as_object(root).unwrap()
+    match object.get(str("name")) {
+        Option:Some(value) => {
+            match json:as_string(value) {
+                Option:Some(name) => { if not name.equals(str("Beam")) { return 1 } },
+                Option:None() => { return 2 },
+            }
+        },
+        Option:None() => { return 3 },
+    }
+
+    var pretty = json:pretty(root).unwrap()
+    match json:parse(pretty) {
+        Result:Ok(_) => {},
+        Result:Err(_) => { return 4 },
+    }
+
+    // File round-trip uses the public std:json/std:fs boundary. This catches
+    // parser/writer regressions without relying on a compiler builtin.
+    var output_path = str(".grove-json-roundtrip.json")
+    match json:write_file(output_path, root) {
+        Result:Ok() => {},
+        Result:Err(_) => { return 5 },
+    }
+    var reread = json:parse_file(output_path).unwrap()
+    match fs:remove_file(output_path) {
+        Result:Ok() => {},
+        Result:Err(_) => { return 6 },
+    }
+    match json:as_object(reread) {
+        Option:Some(value) => {
+            if value.len() != 4 { return 7 }
+        },
+        Option:None() => { return 8 },
+    }
+    return 0
+}

@@ -1,0 +1,6 @@
+use core:io
+
+fun main()-> I32 {
+    io:println("")
+    return 0
+}

@@ -1,0 +1,452 @@
+///////////////////////////////////////////////////////////////////////////////
+// std:hash
+//
+// Deterministic byte hashing, checksums and SHA-256. All algorithms are
+// implemented in Grove with ordinary integer operations; no compiler builtin,
+// host library or platform API participates in a digest.
+///////////////////////////////////////////////////////////////////////////////
+
+use std:text.StringBuilder
+use std:fs
+
+pub enum HashErrorKind {
+    Allocation,
+    InvalidHex,
+    InvalidLength,
+    Io,
+    Finalized,
+}
+
+pub struct HashError {
+    pub kind: HashErrorKind,
+    pub message: String,
+}
+
+fun hash_error(kind: HashErrorKind, message[]: U8)-> HashError {
+    return HashError { kind: kind, message: String:from(message) }
+}
+
+fun allocation_error()-> HashError {
+    return hash_error(HashErrorKind:Allocation(), "hash allocation failed")
+}
+
+fun push_byte(&bytes: Vec<U8>, value: U8)-> Result<(), HashError> {
+    match bytes.push(value) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+    }
+}
+
+fun builder_byte(&out: StringBuilder, value: U8)-> Result<(), HashError> {
+    match out.push(value) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(allocation_error()) },
+    }
+}
+
+fun hex_digit(value: U8)-> U8 {
+    if value < 10 { return 48 + value }
+    return 87 + (value - 10)
+}
+
+fun hex_value(value: U8)-> I32 {
+    if value >= 48 and value <= 57 { return (value - 48) as I32 }
+    if value >= 65 and value <= 70 { return (value - 65 + 10) as I32 }
+    if value >= 97 and value <= 102 { return (value - 97 + 10) as I32 }
+    return -1
+}
+
+/// Produces lower-case hexadecimal without separators.
+pub fun hex_encode(bytes[]: U8)-> Result<String, HashError> {
+    var out = StringBuilder:new()
+    for index in 0..bytes.len() {
+        var byte = bytes[index]
+        builder_byte(out, hex_digit(byte >> 4))?
+        builder_byte(out, hex_digit(byte & 15))?
+    }
+    return Result:Ok(out.finish())
+}
+
+/// Decodes upper- or lower-case hexadecimal. Odd-length input and every
+/// non-hex byte are rejected rather than silently truncated.
+pub fun hex_decode(text: String)-> Result<Vec<U8>, HashError> {
+    if text.len() % 2 != 0 {
+        return Result:Err(hash_error(HashErrorKind:InvalidLength(), "hex input has odd length"))
+    }
+    var out = Vec<U8>:new()
+    var index: USize = 0
+    for _ in 0..text.len() / 2 {
+        var high = hex_value(text.bytes()[index])
+        var low = hex_value(text.bytes()[index + 1])
+        if high < 0 or low < 0 {
+            return Result:Err(hash_error(HashErrorKind:InvalidHex(), "invalid hexadecimal byte"))
+        }
+        push_byte(out, ((high << 4) | low) as U8)?
+        index += 2
+    }
+    return Result:Ok(out)
+}
+
+/// Compares two byte sequences without an early exit after their lengths are
+/// known. It is suitable for comparing fixed-size digests; callers should not
+/// use it to validate variable-length untrusted strings.
+pub fun constant_time_equals(left[]: U8, right[]: U8)-> Bool {
+    if left.len() != right.len() { return false }
+    var difference: U8 = 0
+    for index in 0..left.len() {
+        difference = difference | (left[index] ^ right[index])
+    }
+    return difference == 0
+}
+
+pub struct Fnv1a64 {
+    pub state: U64,
+
+    pub fun new()-> Fnv1a64 {
+        return Fnv1a64 { state: 14695981039346656037 }
+    }
+
+    pub fun update(&self, bytes[]: U8)-> () {
+        for index in 0..bytes.len() {
+            self.state = (self.state ^ (bytes[index] as U64)) * 1099511628211
+        }
+    }
+
+    pub fun finish(self)-> U64 {
+        return self.state
+    }
+}
+
+pub fun fnv1a64(bytes[]: U8)-> U64 {
+    var hasher = Fnv1a64:new()
+    hasher.update(bytes)
+    return hasher.finish()
+}
+
+pub fun fnv1a64_string(value: String)-> U64 {
+    return fnv1a64(value.bytes())
+}
+
+/// Incremental IEEE CRC-32 (polynomial 0xEDB88320). It is a checksum, not a
+/// cryptographic hash; use SHA-256 when adversarial collision resistance is
+/// needed.
+pub struct Crc32 {
+    pub state: U32,
+
+    pub fun new()-> Crc32 {
+        return Crc32 { state: 4294967295 }
+    }
+
+    pub fun update(&self, bytes[]: U8)-> () {
+        for index in 0..bytes.len() {
+            self.state = self.state ^ (bytes[index] as U32)
+            for _ in 0..8 {
+                if (self.state & 1) == 1 {
+                    self.state = (self.state >> 1) ^ 3988292384
+                } else {
+                    self.state = self.state >> 1
+                }
+            }
+        }
+    }
+
+    pub fun finish(self)-> U32 {
+        return self.state ^ 4294967295
+    }
+}
+
+pub fun crc32(bytes[]: U8)-> U32 {
+    var checksum = Crc32:new()
+    checksum.update(bytes)
+    return checksum.finish()
+}
+
+pub struct Sha256Digest {
+    pub bytes: Vec<U8>,
+
+    pub fun len(self)-> USize {
+        return self.bytes.len()
+    }
+
+    pub fun byte(self, index: USize)-> Option<U8> {
+        return self.bytes.get(index)
+    }
+
+    pub fun hex(self)-> Result<String, HashError> {
+        var out = StringBuilder:new()
+        for index in 0..self.bytes.len() {
+            var byte = self.bytes.at(index)
+            builder_byte(out, hex_digit(byte >> 4))?
+            builder_byte(out, hex_digit(byte & 15))?
+        }
+        return Result:Ok(out.finish())
+    }
+
+    pub fun equals(self, other: Sha256Digest)-> Bool {
+        if self.bytes.len() != other.bytes.len() { return false }
+        var difference: U8 = 0
+        for index in 0..self.bytes.len() {
+            difference = difference | (self.bytes.at(index) ^ other.bytes.at(index))
+        }
+        return difference == 0
+    }
+}
+
+pub struct Sha256 {
+    pub h0: U32,
+    pub h1: U32,
+    pub h2: U32,
+    pub h3: U32,
+    pub h4: U32,
+    pub h5: U32,
+    pub h6: U32,
+    pub h7: U32,
+    pub length: U64,
+    pub buffer: Vec<U8>,
+    pub finalized: Bool,
+
+    pub fun new()-> Sha256 {
+        return Sha256 {
+            h0: 1779033703,
+            h1: 3144134277,
+            h2: 1013904242,
+            h3: 2773480762,
+            h4: 1359893119,
+            h5: 2600822924,
+            h6: 528734635,
+            h7: 1541459225,
+            length: 0,
+            buffer: Vec<U8>:new(),
+            finalized: false,
+        }
+    }
+
+    /// Appends bytes to the digest. Calling update after finish is rejected so
+    /// a completed digest can never accidentally be reused as a new stream.
+    pub fun update(&self, bytes[]: U8)-> Result<(), HashError> {
+        if self.finalized {
+            return Result:Err(hash_error(HashErrorKind:Finalized(), "SHA-256 has already been finalized"))
+        }
+        self.length += bytes.len() as U64
+        for index in 0..bytes.len() {
+            sha256_absorb_byte(self, bytes[index])?
+        }
+        return Result:Ok()
+    }
+
+    pub fun finish(&self)-> Result<Sha256Digest, HashError> {
+        if self.finalized {
+            return Result:Err(hash_error(HashErrorKind:Finalized(), "SHA-256 has already been finalized"))
+        }
+        var bit_length = self.length * 8
+        sha256_absorb_byte(self, 128)?
+        for _ in 0..129 {
+            if self.buffer.len() % 64 == 56 { break }
+            sha256_absorb_byte(self, 0)?
+        }
+        if self.buffer.len() % 64 != 56 {
+            return Result:Err(hash_error(HashErrorKind:InvalidLength(), "SHA-256 padding did not converge"))
+        }
+        for index in 0..8 {
+            var shift = (7 - index) * 8
+            sha256_absorb_byte(self, ((bit_length >> shift) & 255) as U8)?
+        }
+        if self.buffer.len() != 0 {
+            return Result:Err(hash_error(HashErrorKind:InvalidLength(), "SHA-256 final block is incomplete"))
+        }
+        self.finalized = true
+        var bytes = Vec<U8>:new()
+        sha256_append_word(bytes, self.h0)?
+        sha256_append_word(bytes, self.h1)?
+        sha256_append_word(bytes, self.h2)?
+        sha256_append_word(bytes, self.h3)?
+        sha256_append_word(bytes, self.h4)?
+        sha256_append_word(bytes, self.h5)?
+        sha256_append_word(bytes, self.h6)?
+        sha256_append_word(bytes, self.h7)?
+        return Result:Ok(Sha256Digest { bytes: bytes })
+    }
+}
+
+fun sha256_append_word(&out: Vec<U8>, value: U32)-> Result<(), HashError> {
+    push_byte(out, (value >> 24) as U8)?
+    push_byte(out, (value >> 16) as U8)?
+    push_byte(out, (value >> 8) as U8)?
+    return push_byte(out, value as U8)
+}
+
+fun sha256_absorb_byte(&hasher: Sha256, byte: U8)-> Result<(), HashError> {
+    push_byte(hasher.buffer, byte)?
+    if hasher.buffer.len() == 64 {
+        sha256_transform(hasher, hasher.buffer)?
+        hasher.buffer.clear()
+    }
+    return Result:Ok()
+}
+
+fun rotr32(value: U32, count: U32)-> U32 {
+    return (value >> count) | (value << (32 - count))
+}
+
+fun sha256_ch(x: U32, y: U32, z: U32)-> U32 {
+    return (x & y) ^ ((x ^ 4294967295) & z)
+}
+
+fun sha256_maj(x: U32, y: U32, z: U32)-> U32 {
+    return (x & y) ^ (x & z) ^ (y & z)
+}
+
+fun sha256_big_sigma0(x: U32)-> U32 {
+    return rotr32(x, 2) ^ rotr32(x, 13) ^ rotr32(x, 22)
+}
+
+fun sha256_big_sigma1(x: U32)-> U32 {
+    return rotr32(x, 6) ^ rotr32(x, 11) ^ rotr32(x, 25)
+}
+
+fun sha256_small_sigma0(x: U32)-> U32 {
+    return rotr32(x, 7) ^ rotr32(x, 18) ^ (x >> 3)
+}
+
+fun sha256_small_sigma1(x: U32)-> U32 {
+    return rotr32(x, 17) ^ rotr32(x, 19) ^ (x >> 10)
+}
+
+/// SHA-256 round constants from FIPS 180-4. Keeping algorithm data in the
+/// library is intentional; there is no backend table or special instruction.
+fun sha256_round_constant(index: USize)-> U32 {
+    if index == 0 { return 1116352408 }
+    if index == 1 { return 1899447441 }
+    if index == 2 { return 3049323471 }
+    if index == 3 { return 3921009573 }
+    if index == 4 { return 961987163 }
+    if index == 5 { return 1508970993 }
+    if index == 6 { return 2453635748 }
+    if index == 7 { return 2870763221 }
+    if index == 8 { return 3624381080 }
+    if index == 9 { return 310598401 }
+    if index == 10 { return 607225278 }
+    if index == 11 { return 1426881987 }
+    if index == 12 { return 1925078388 }
+    if index == 13 { return 2162078206 }
+    if index == 14 { return 2614888103 }
+    if index == 15 { return 3248222580 }
+    if index == 16 { return 3835390401 }
+    if index == 17 { return 4022224774 }
+    if index == 18 { return 264347078 }
+    if index == 19 { return 604807628 }
+    if index == 20 { return 770255983 }
+    if index == 21 { return 1249150122 }
+    if index == 22 { return 1555081692 }
+    if index == 23 { return 1996064986 }
+    if index == 24 { return 2554220882 }
+    if index == 25 { return 2821834349 }
+    if index == 26 { return 2952996808 }
+    if index == 27 { return 3210313671 }
+    if index == 28 { return 3336571891 }
+    if index == 29 { return 3584528711 }
+    if index == 30 { return 113926993 }
+    if index == 31 { return 338241895 }
+    if index == 32 { return 666307205 }
+    if index == 33 { return 773529912 }
+    if index == 34 { return 1294757372 }
+    if index == 35 { return 1396182291 }
+    if index == 36 { return 1695183700 }
+    if index == 37 { return 1986661051 }
+    if index == 38 { return 2177026350 }
+    if index == 39 { return 2456956037 }
+    if index == 40 { return 2730485921 }
+    if index == 41 { return 2820302411 }
+    if index == 42 { return 3259730800 }
+    if index == 43 { return 3345764771 }
+    if index == 44 { return 3516065817 }
+    if index == 45 { return 3600352804 }
+    if index == 46 { return 4094571909 }
+    if index == 47 { return 275423344 }
+    if index == 48 { return 430227734 }
+    if index == 49 { return 506948616 }
+    if index == 50 { return 659060556 }
+    if index == 51 { return 883997877 }
+    if index == 52 { return 958139571 }
+    if index == 53 { return 1322822218 }
+    if index == 54 { return 1537002063 }
+    if index == 55 { return 1747873779 }
+    if index == 56 { return 1955562222 }
+    if index == 57 { return 2024104815 }
+    if index == 58 { return 2227730452 }
+    if index == 59 { return 2361852424 }
+    if index == 60 { return 2428436474 }
+    if index == 61 { return 2756734187 }
+    if index == 62 { return 3204031479 }
+    return 3329325298
+}
+
+fun sha256_transform(&hasher: Sha256, block: Vec<U8>)-> Result<(), HashError> {
+    if block.len() != 64 {
+        return Result:Err(hash_error(HashErrorKind:InvalidLength(), "SHA-256 compression requires a full block"))
+    }
+    var words = Vec<U32>:new()
+    for index in 0..16 {
+        var offset = index * 4
+        var word = ((block.at(offset) as U32) << 24) | ((block.at(offset + 1) as U32) << 16) |
+                   ((block.at(offset + 2) as U32) << 8) | (block.at(offset + 3) as U32)
+        match words.push(word) {
+            Result:Ok() => {},
+            Result:Err(_) => { return Result:Err(allocation_error()) },
+        }
+    }
+    for index in 16..64 {
+        var word = sha256_small_sigma1(words.at(index - 2)) + words.at(index - 7) +
+                   sha256_small_sigma0(words.at(index - 15)) + words.at(index - 16)
+        match words.push(word) {
+            Result:Ok() => {},
+            Result:Err(_) => { return Result:Err(allocation_error()) },
+        }
+    }
+    var a = hasher.h0
+    var b = hasher.h1
+    var c = hasher.h2
+    var d = hasher.h3
+    var e = hasher.h4
+    var f = hasher.h5
+    var g = hasher.h6
+    var h = hasher.h7
+    for index in 0..64 {
+        var first = h + sha256_big_sigma1(e) + sha256_ch(e, f, g) + sha256_round_constant(index) + words.at(index)
+        var second = sha256_big_sigma0(a) + sha256_maj(a, b, c)
+        h = g
+        g = f
+        f = e
+        e = d + first
+        d = c
+        c = b
+        b = a
+        a = first + second
+    }
+    hasher.h0 += a
+    hasher.h1 += b
+    hasher.h2 += c
+    hasher.h3 += d
+    hasher.h4 += e
+    hasher.h5 += f
+    hasher.h6 += g
+    hasher.h7 += h
+    return Result:Ok()
+}
+
+pub fun sha256(bytes[]: U8)-> Result<Sha256Digest, HashError> {
+    var hasher = Sha256:new()
+    hasher.update(bytes)?
+    return hasher.finish()
+}
+
+pub fun sha256_string(value: String)-> Result<Sha256Digest, HashError> {
+    return sha256(value.bytes())
+}
+
+pub fun sha256_file(path: String)-> Result<Sha256Digest, HashError> {
+    match fs:read_to_string(path) {
+        Result:Ok(contents) => { return sha256_string(contents) },
+        Result:Err(message) => { return Result:Err(HashError { kind: HashErrorKind:Io(), message: message }) },
+    }
+}

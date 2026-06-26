@@ -1,0 +1,13 @@
+fun main() -> () {
+    @[warn(unused), warn(unreachable)] {
+        var ignored: I32 = 0
+        return
+        var dead: I32 = 1
+    }
+
+    @[warn(unused, unreachable)] {
+        const local_constant: I32 = 10
+        return
+        var unreachable_value: I32 = 2
+    }
+}

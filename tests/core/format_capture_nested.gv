@@ -1,0 +1,16 @@
+trait FmtVec<T: Display> {
+    fun fmt(self: Vec<T>) -> ()
+}
+
+impl<T: Display> FmtVec<T> for Vec<T> {
+    pub fun fmt(self: Vec<T>) -> () {
+        for i in 0..self.len() {
+            println("{}", self.at(i))
+        }
+    }
+}
+
+fun main() {
+    var names = vec("Pedro", "João")
+    names.fmt()
+}

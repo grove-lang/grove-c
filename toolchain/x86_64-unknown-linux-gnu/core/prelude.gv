@@ -1,0 +1,43 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:prelude
+//
+// # Core prelude
+//
+// Collects the core symbols imported implicitly into ordinary Grove modules.
+//
+// # Scope and invariants
+//
+// Keep this module focused on foundational types, traits, and output ergonomics. It should not
+// introduce platform-specific behavior.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:mem
+use core:try.*
+use core:range.range
+use core:vec.{Vec, vec}
+use core:fmt
+use core:io.*
+use core:string.{String, str}
+use core:result.{Result, ResultResidual}
+use core:option.{Option, OptionResidual}
+use core:types.*
+use core:display.*
+use core:debug.*
+use core:lower_hex.*
+use core:upper_hex.*
+use core:binary.*
+use core:octal.*
+use core:pointer_format.*
+use core:float_format.*
+use core:to_string.*
+use core:number_ops.*
+use core:signed_ops.*
+use core:integer_ops.*
+use core:saturating_sub.*
+use core:lerp.*

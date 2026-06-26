@@ -1,0 +1,7 @@
+use std:path
+fun main()-> I32 {
+    var value = path:normalize(str("a/../../b")).unwrap()
+    if not value.equals("../b") { return 1 }
+    if not path:has_extension(str("src/main.gv"), str("gv")) { return 1 }
+    return 0
+}

@@ -1,0 +1,40 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:virtual_memory
+//
+// Target virtual-memory backend. Keeps mmap/munmap flags and failure sentinel
+// private while presenting allocation/release operations to core modules.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:internal:syscall
+use core:internal:linux
+
+pub fun allocate(size: USize)-> Result<*U8, String> {
+    if size == 0 {
+        return Result:Ok(0 as *U8)
+    }
+    var sys = linux:Sysno:get()
+    var map = linux:Mmap:get()
+    var protection = map.prot_read + map.prot_write
+    var mapping = map.private + map.anonymous
+    var ptr = syscall:syscall6(sys.mmap, 0, size as I64, protection, mapping, -1, 0)
+    if ptr == map.failed {
+        return Result:Err(String:from("mmap failed"))
+    }
+    return Result:Ok(ptr as *U8)
+}
+
+pub fun allocate_or_null(size: USize)-> *U8 {
+    match allocate(size) {
+        Result:Ok(ptr) => { return ptr },
+        Result:Err(_) => { return 0 as *U8 },
+    }
+}
+
+pub fun release(ptr: *U8, size: USize)-> () {
+    if ptr as USize != 0 and size != 0 {
+        var sys = linux:Sysno:get()
+        syscall:syscall2(sys.munmap, ptr as I64, size as I64)
+    }
+}

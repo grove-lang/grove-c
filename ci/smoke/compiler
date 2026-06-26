@@ -1,0 +1,228 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+#
+require 'open3'
+require 'pathname'
+require 'fileutils'
+require 'tmpdir'
+load File.join(__dir__, '..', 'lib', 'common')
+
+build_dir = GroveCI.parse_build_dir!(ARGV)
+grove = GroveCI.require_grove_binary!(build_dir)
+gvc = build_dir.join('bin', 'gvc')
+abort "ci: expected Grove compiler build output at #{gvc}" unless gvc.file? && gvc.executable?
+
+# Toolchain discovery remains manifest-driven; GROVE_HOME only chooses the
+# source checkout so CI is isolated from any system package on the machine.
+environment = { 'GROVE_HOME' => GroveCI::ROOT.to_s }
+#
+# Execute one Grove CLI smoke assertion with the controlled source-tree runtime.
+# Keeping the argv construction here makes every test line below obvious and
+# prevents accidental use of a shell command string.
+def grove_check!(grove, environment, *arguments)
+  GroveCI.run!([grove.to_s, *arguments], env: environment)
+end
+
+grove_check!(grove, environment, 'toolchain', 'doctor', '--no-color')
+grove_check!(grove, environment, 'toolchain', 'list', '--no-color')
+grove_check!(grove, environment, 'target', 'show', '--no-color')
+grove_check!(grove, environment, 'cache', 'stats', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/core/vec_literal.gv', '--no-color')
+Dir.mktmpdir('grove-ci-depfile-') do |directory|
+  depfile = File.join(directory, 'vec.d')
+  GroveCI.run!([gvc.to_s, 'check', 'tests/core/vec_literal.gv', '--depfile', depfile, '--no-color'], env: environment)
+  text = File.binread(depfile)
+  abort "ci/smoke/compiler: invalid depfile header" unless text.start_with?("gvc-depfile-v1\n")
+  abort "ci/smoke/compiler: depfile did not contain resolved source records" unless text.lines.grep(/^path [0-9a-f]+$/).length > 1
+end
+grove_check!(grove, environment, 'check', 'tests/core/generic_static_receiver.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/core/type_metadata.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/core/generic_static_qualified_alias/main.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/core/explicit_module.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/core/stdlib_backend_bindings.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/core/transparent_type_alias.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/warnings/extern_warn_unused.gv', '--no-color')
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'lint', 'tests/warnings/generic_parameters.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+unless status.success? && !combined.match?(/\bW102\b/)
+  abort "ci/smoke/compiler: generic parameter produced a runtime-unused warning:\n#{combined}"
+end
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'lint', 'tests/warnings/attribute_group.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+unless status.success? && !combined.match?(/\bW(?:101|102|103)\b/)
+  abort "ci/smoke/compiler: grouped warning policy leaked a diagnostic:\n#{combined}"
+end
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'lint', 'tests/warnings/public_bindings.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+unless status.success? && !combined.match?(/\bW101\b/)
+  abort "ci/smoke/compiler: public API binding produced a local-unused warning:\n#{combined}"
+end
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'lint', 'tests/warnings/scoped_warn.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+unless status.success? && !combined.match?(/\bW(?:101|102|103|301|302)\b/)
+  abort "ci/smoke/compiler: lexical warning policy leaked a diagnostic:\n#{combined}"
+end
+
+# Removed compiler type-query syntax must not remain as a hidden fallback.
+Dir.mktmpdir('grove-ci-removed-type-query-') do |directory|
+  legacy = File.join(directory, 'legacy.gv')
+  legacy_query = "#" + "size" + "OF"
+  File.write(legacy, "fun main() -> I32 {\n    return #{legacy_query}(I32) as I32\n}\n")
+  stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'check', legacy, '--no-color', chdir: GroveCI::ROOT.to_s)
+  if status.success?
+    abort "ci/smoke/compiler: removed type-query syntax remained available:\n#{combined}"
+  end
+end
+
+# Function results have one spelling. This checks the same public command path
+# used by users: `->` compiles and colon syntax fails with E274.
+Dir.mktmpdir('grove-ci-return-arrow-') do |directory|
+  valid = File.join(directory, 'arrow.gv')
+  invalid = File.join(directory, 'colon.gv')
+  File.write(valid, "fun value() -> I32 {\n    return 7\n}\n\nfun main() -> I32 {\n    return value()\n}\n")
+  File.write(invalid, "fun value()" + ": I32 {\n    return 7\n}\n")
+  grove_check!(grove, environment, 'check', valid, '--no-color')
+  stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'check', invalid, '--no-color', chdir: GroveCI::ROOT.to_s)
+  combined = stdout + stderr
+  if status.success? || !combined.include?('E274')
+    abort "ci/smoke/compiler: colon function return syntax was accepted:\n#{combined}"
+  end
+end
+grove_check!(grove, environment, 'run', 'tests/core/namespace_separator.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/core/use_selection.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/core/try_protocol.gv', '--no-color')
+
+# Metadata stays open and tool-facing; the standard diagnostic metadata emits
+# at use sites without changing the program result. Compiler directives remain
+# bracketed and closed, so a plain @abi must not become an ABI switch.
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'run', 'tests/core/metadata_directives.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+unless status.success? && combined.include?('W301') && combined.include?('W302') && combined.include?('N303')
+  abort "ci/smoke/compiler: metadata diagnostics contract failed:\n#{combined}"
+end
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'check', 'tests/core/metadata_directive_invalid.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+if status.success? || !combined.include?('E269')
+  abort "ci/smoke/compiler: a plain metadata annotation changed compilation:\n#{combined}"
+end
+grove_check!(grove, environment, 'check', 'tests/core/impl_only.gv', '--no-color')
+# Generated format renderers create a nested closure. A placeholder expression
+# materialized by the outer renderer must be recaptured by value, not borrowed
+# as a mutable source binding merely because it is represented as an internal
+# closure parameter.
+grove_check!(grove, environment, 'run', 'tests/core/format_capture_nested.gv', '--no-color')
+# A lexical global const can use any type-checked expression. Values that are
+# valid LLVM constants remain globals; other immutable expressions lower at
+# their use site and must not fail with E528. The fixture also invokes `str`,
+# a macro selected by core:prelude through a selective reexport, proving macro
+# expansion visits module-level initializers rather than only function bodies.
+grove_check!(grove, environment, 'run', 'tests/core/global_const_runtime.gv', '--no-color')
+
+# Raw-pointer display is trait-bound (`T: Pointer`), not a special case for
+# any concrete pointee. This fixture instantiates that contract with `*U8` and
+# verifies that normal `{}` formatting emits a hexadecimal address.
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'run', 'tests/core/display_raw_pointer.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+combined = stdout + stderr
+unless status.success? && stdout.match?(/\A0x[0-9a-f]+\n\z/)
+  abort "ci/smoke/compiler: raw-pointer Display regression failed:\n#{combined}"
+end
+
+# `root:` remains anchored at the selected main source while a nested module
+# resolves `super:` from its own directory. This must run through the public
+# frontend, not a hand-wired module resolver.
+grove_check!(grove, environment, 'run', 'tests/integration/import_root/main.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/integration/toml.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/integration/hash.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/integration/json.gv', '--no-color')
+# Enum payload literals are structural value matches. This exercised the
+# backend path that compares a payload before entering the arm.
+grove_check!(grove, environment, 'run', 'tests/core/enum_payload_literal_patterns.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/integration/fs_directory.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/core/control_header_braces.gv', '--no-color')
+GroveCI.run!([gvc.to_s, 'ast', 'tests/core/control_header_for_parse.gv', '--no-color'], env: environment)
+GroveCI.run!([gvc.to_s, 'ast', 'toolchain/x86_64-unknown-linux-gnu/core/try.gv', '--no-color'], env: environment)
+grove_check!(grove, environment, 'run', 'tests/core/nested-match-dispatch.gv', '--no-color')
+stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'run', 'tests/core/namespace_separator_invalid.gv', '--no-color', chdir: GroveCI::ROOT.to_s)
+if status.success? || !(stdout + stderr).include?('E310')
+  abort "ci/smoke/compiler: module aliases must reject dot access:\n#{stdout}#{stderr}"
+end
+grove_check!(grove, environment, 'check', 'tests/integration/private_self_chain.gv', '--no-color')
+grove_check!(grove, environment, 'run', 'tests/integration/large_function.gv', '--no-color')
+grove_check!(grove, environment, 'macros', 'tests/integration/macro_expansion.gv', '--no-color')
+GroveCI.run!([gvc.to_s, 'macros', 'tests/integration/macro_expansion.gv', '--no-color'], env: environment)
+grove_check!(grove, environment, 'run', 'tests/core/ternary.gv', '--no-color')
+# `and` and `or` are semantic short-circuit operators. This fixture reaches a
+# bounds-sensitive RHS only when the LHS permits it; eager LLVM bitwise lowering
+# would dereference Vec::at(0) on an empty vector and crash.
+grove_check!(grove, environment, 'run', 'tests/core/logical_short_circuit.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'tests/optimizations/dead_code.gv', '--release', '--no-color')
+grove_check!(grove, environment, 'check', 'examples/time.gv', '--no-color')
+grove_check!(grove, environment, 'check', 'examples/process.gv', '--no-color')
+grove_check!(grove, environment, 'fmt', 'tests/core/vec_literal.gv', '--no-color')
+
+# The formatter contract uses a disposable copy so CI validates canonical output
+# and idempotence without mutating the checkout fixture.
+Dir.mktmpdir('grove-ci-format-') do |directory|
+  source = File.join(directory, 'layout.gv')
+  expected = GroveCI::ROOT.join('tests', 'fmt', 'layout_expected.gv').read
+  FileUtils.cp(GroveCI::ROOT.join('tests', 'fmt', 'layout_input.gv'), source)
+  stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'fmt', source, '--no-color', chdir: GroveCI::ROOT.to_s)
+  combined = stdout + stderr
+  abort "ci/smoke/compiler: formatter failed:\n#{combined}" unless status.success?
+  actual = File.read(source)
+  abort "ci/smoke/compiler: formatter layout mismatch:\n--- expected ---\n#{expected}--- actual ---\n#{actual}" unless actual == expected
+  stdout, stderr, status = Open3.capture3(environment, grove.to_s, 'fmt', source, '--no-color', chdir: GroveCI::ROOT.to_s)
+  abort "ci/smoke/compiler: formatter second pass failed:\n#{stdout}#{stderr}" unless status.success?
+  abort 'ci/smoke/compiler: formatter was not idempotent' unless File.read(source) == expected
+end
+
+# Explicit static receiver arguments must pass through the same qualified-type
+# resolver as annotations and local declarations. Compile the regression fixture
+# through LLVM so `Vec<ffi:Type>:new()` cannot reach expected-value lowering as
+# a distinct, unresolved nominal type (E520).
+Dir.mktmpdir('grove-ci-qualified-static-receiver-') do |directory|
+  source = GroveCI::ROOT.join('tests', 'core', 'generic_static_qualified_alias', 'main.gv').to_s
+  output = File.join(directory, 'qualified_static_receiver.o')
+  stdout, stderr, status = Open3.capture3(environment, gvc.to_s, 'compile', source,
+                                           '-c', '-o', output, '--no-color',
+                                           chdir: GroveCI::ROOT.to_s)
+  combined = stdout + stderr
+  unless status.success? && File.file?(output) && File.size?(output) && !combined.include?('E520')
+    abort "ci/smoke/compiler: qualified generic static receiver object compilation failed:
+#{combined}"
+  end
+end
+
+# Transparent aliases have the physical ABI of their single declared
+# representation. Compile an object through the raw compiler so a pointer
+# returned by an extern function can never reach lowering as a mismatched
+# named integer fallback (E520).
+Dir.mktmpdir('grove-ci-transparent-alias-') do |directory|
+  source = GroveCI::ROOT.join('tests', 'core', 'transparent_type_alias.gv').to_s
+  output = File.join(directory, 'transparent_type_alias.o')
+  stdout, stderr, status = Open3.capture3(environment, gvc.to_s, 'compile', source,
+                                           '-c', '-o', output, '--no-color',
+                                           chdir: GroveCI::ROOT.to_s)
+  combined = stdout + stderr
+  unless status.success? && File.file?(output) && File.size?(output)
+    abort "ci/smoke/compiler: transparent ABI alias object compilation failed:\n#{combined}"
+  end
+  if combined.include?('E520')
+    abort "ci/smoke/compiler: transparent ABI alias reached lowering as an incompatible representation:\n#{combined}"
+  end
+end
+
+# `println("")` expands through a generated formatter sink. Generated
+# implementation parameters must never surface as user-facing W102 warnings.
+Dir.mktmpdir('grove-ci-generated-warning-') do |directory|
+  source = GroveCI::ROOT.join('tests', 'core', 'format_empty_print.gv').to_s
+  output = File.join(directory, 'format_empty_print')
+  stdout, stderr, status = Open3.capture3(environment, gvc.to_s, 'compile', source, '-o', output, '--no-color', chdir: GroveCI::ROOT.to_s)
+  combined = stdout + stderr
+  abort "ci/smoke/compiler: formatter sink compilation failed:\n#{combined}" unless status.success?
+  if combined.include?('W102') || combined.include?('__grove_fmt_sink')
+    abort "ci/smoke/compiler: generated formatter implementation leaked a warning:\n#{combined}"
+  end
+end
+
+puts 'ci/smoke/compiler: ok'

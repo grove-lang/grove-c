@@ -1,0 +1,117 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:diagnostic
+//
+// Structured diagnostics for lexer, parser, resolver and backend errors.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:option.Option
+use core:result.Result
+use core:string.String
+use core:vec.Vec
+
+pub enum Severity {
+    Error,
+    Warning,
+    Note,
+}
+
+pub struct Span {
+    source: String,
+    start: USize,
+    end: USize,
+
+    pub fun new(source: String, start: USize, end: USize)-> Span {
+        return Span { source: source, start: start, end: end }
+    }
+}
+
+pub struct Label {
+    span: Span,
+    message: String,
+}
+
+pub struct Diagnostic {
+    severity: Severity,
+    message: String,
+    primary: Option<Span>,
+    labels: Vec<Label>,
+    notes: Vec<String>,
+
+    pub fun error(message: String)-> Diagnostic {
+        return Diagnostic {
+            severity: Severity:Error(),
+            message: message,
+            primary: Option:None(),
+            labels: Vec<Label>:new(),
+            notes: Vec<String>:new(),
+        }
+    }
+
+    pub fun warning(message: String)-> Diagnostic {
+        return Diagnostic {
+            severity: Severity:Warning(),
+            message: message,
+            primary: Option:None(),
+            labels: Vec<Label>:new(),
+            notes: Vec<String>:new(),
+        }
+    }
+
+    pub fun note(message: String)-> Diagnostic {
+        return Diagnostic {
+            severity: Severity:Note(),
+            message: message,
+            primary: Option:None(),
+            labels: Vec<Label>:new(),
+            notes: Vec<String>:new(),
+        }
+    }
+
+    pub fun with_primary(&self, span: Span)-> () {
+        self.primary = Option:Some(span)
+    }
+
+    pub fun label(&self, span: Span, message: String)-> Result<(), String> {
+        return self.labels.push(Label { span: span, message: message })
+    }
+
+    pub fun add_note(&self, message: String)-> Result<(), String> {
+        return self.notes.push(message)
+    }
+}
+
+/// Ordered diagnostic collection. Errors are counted on insertion so callers do
+/// not need to rescan the list after every compilation phase.
+pub struct Diagnostics {
+    items: Vec<Diagnostic>,
+    error_count: USize,
+
+    pub fun new()-> Diagnostics {
+        return Diagnostics { items: Vec<Diagnostic>:new(), error_count: 0 }
+    }
+
+    pub fun len(self)-> USize {
+        return self.items.len()
+    }
+
+    pub fun has_errors(self)-> Bool {
+        return self.error_count != 0
+    }
+
+    pub fun errors(self)-> USize {
+        return self.error_count
+    }
+
+    pub fun push(&self, item: Diagnostic)-> Result<(), String> {
+        match item.severity {
+            Severity:Error() => { self.error_count += 1 },
+            _ => {},
+        }
+        return self.items.push(item)
+    }
+
+    pub fun clear(&self)-> () {
+        self.items.clear()
+        self.error_count = 0
+    }
+}

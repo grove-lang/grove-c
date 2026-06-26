@@ -1,0 +1,17 @@
+/build/
+/out/
+/.cache/
+/.vscode/
+*.o
+*.a
+*.so
+*.ll
+*.vsix
+*.gcda
+*.gcno
+node_modules/
+.DS_Store
+/dist/
+/release/
+*.tar.gz
+*.sha256

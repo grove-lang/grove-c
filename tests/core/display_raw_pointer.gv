@@ -1,0 +1,5 @@
+fun main() {
+    var bytes = vec(65 as U8)
+    var pointer: *U8 = bytes.as_ptr()
+    println("{}", pointer)
+}

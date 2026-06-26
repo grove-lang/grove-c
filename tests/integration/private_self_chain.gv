@@ -1,0 +1,12 @@
+// Regression: a local alias taken from `self` remains inside the receiver's
+// private storage boundary. The standard `Arena` implementation exercises
+// nested field/index chains of the same form.
+use std:arena
+
+fun main() {
+    var arena = Arena:new()
+    match arena.alloc(8, 8) {
+        Result:Ok(_) => {},
+        Result:Err(_) => {},
+    }
+}

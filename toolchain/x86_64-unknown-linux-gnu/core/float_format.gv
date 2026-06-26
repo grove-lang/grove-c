@@ -1,0 +1,58 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:float_format
+//
+// # Floating-point formatting
+//
+// Defines `FloatFormat`, the formatting trait used for floating-point values with an explicit
+// precision.
+//
+// # Scope and invariants
+//
+// Precision describes the decimal rendering requested by the formatting engine; this module
+// delegates byte emission to the provided sink.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:fmt
+use core:types.Float
+
+/// Defines the `FloatFormat` trait contract used by `core:float_format`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait FloatFormat {
+    /// Writes the floating-point representation with the requested precision into the supplied sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `precision`: The requested number of fractional decimal digits.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:float_format`.
+    fun fmt_float(self, precision: USize, sink: ([]U8) => ())-> ()
+}
+
+/// Implements `FloatFormat` for `T: Float`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl FloatFormat for T: Float {
+    /// Writes the floating-point representation with the requested precision into the supplied sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `precision`: The requested number of fractional decimal digits.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:float_format`.
+    fun fmt_float(self: T, precision: USize, sink: ([]U8) => ())-> () {
+        fmt:write_float(self as F64, precision, sink)
+    }
+}

@@ -1,0 +1,6 @@
+Grove C
+Copyright 2026 aktty
+
+This product includes LLVM, distributed in source and static-library form below
+vendor/LLVM-22.1.6/. LLVM retains its own license and notice material in that
+directory. Grove C itself is distributed under the Apache License, Version 2.0.

@@ -1,0 +1,21 @@
+use core:io
+
+struct Flag {
+    enabled: Bool,
+}
+
+fun Flag.is_enabled(self)-> Bool {
+    return self.enabled
+}
+
+fun main()-> I32 {
+    var enabled = true
+    if enabled {
+        io:println("bare boolean header")
+    }
+
+    if (Flag { enabled: true }.is_enabled()) {
+        io:println("parenthesized type literal header")
+    }
+    return 0
+}

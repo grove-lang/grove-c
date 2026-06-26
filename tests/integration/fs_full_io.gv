@@ -1,0 +1,10 @@
+use std:fs
+fun main()-> I32 {
+    var path = str("/tmp/grove-integration-fs-full-io")
+    fs:write_bytes_to(path, "abc").unwrap()
+    fs:append_bytes_to(path, "def").unwrap()
+    var bytes = fs:read_to_bytes(path).unwrap()
+    fs:remove_file(path).unwrap()
+    if bytes.len() != 6 { return 1 }
+    return 0
+}

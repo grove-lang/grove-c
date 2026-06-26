@@ -1,0 +1,701 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:fmt
+//
+// # Formatting engine
+//
+// Contains Grove’s allocation-aware formatting engine, format-argument representation,
+// parser-facing `format_args` intrinsic, and primitive conversion helpers.
+//
+// # Scope and invariants
+//
+// Most functions in this module are implementation details behind `print`, `println`, and
+// `ToString`. They are documented because core is intentionally inspectable, but application code
+// should normally use the higher-level I/O macros.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string
+use core:types.SignedInteger
+use core:types.UnsignedInteger
+use core:types.Float
+use core:types.Bytes
+use core:types.Pointer
+use core:internal:backend:virtual_memory as memory
+
+/* `FormatArgs` is deliberately a tiny render closure, not an Any/va_list
+   packet.  The compiler-created value is ephemeral; this public type only
+   describes what `fmt:write_args` consumes. */
+/// The compiler-produced formatting argument bundle consumed by core formatting functions.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct FormatArgs {
+    /// `render` is part of this type’s source-level representation.
+    render: (([]U8) => ()) => (),
+}
+
+/// Builds compiler-recognized formatting arguments without allocating a final string eagerly.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+@[macro_intrinsic("format_args")]
+pub macro format_args;
+
+/* Parsed by the compiler's format-literal grammar, then consumed here. */
+/// One parsed formatting placeholder specification.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct FormatSpec {
+    pub width: USize,
+    pub fill: U8,
+    /* 0 = right, 1 = left, 2 = center. */
+    pub align: U8,
+}
+
+/* A field renderer may produce arbitrary text. This dynamically growing
+   buffer prevents a compiler-owned fixed scratch limit for width or Debug. */
+/// An internal growable byte buffer used while rendering formatted text.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct FormatBuffer {
+    /// Pointer to the backing storage.
+    ptr: *U8,
+
+    /// Logical number of initialized elements or bytes.
+    len: USize,
+
+    /// Allocated capacity measured in elements or bytes.
+    cap: USize,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Returns
+    /// The `FormatBuffer` value produced by this operation.
+    pub fun new()-> FormatBuffer {
+        var initial: USize = 32
+        return FormatBuffer { ptr: raw_alloc(initial), len: 0, cap: initial }
+    }
+
+    /// Performs the `ensure` operation used by `core:fmt`.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `need`: The input used by this operation.
+    pub fun ensure(&self, need: USize)-> () {
+        if need <= self.cap {
+            return ()
+        }
+        var next_cap = self.cap
+        if next_cap == 0 {
+            next_cap = 32
+        }
+        for _ in 0..128 {
+            if next_cap >= need {
+                return ()
+            }
+            var doubled = next_cap * 2
+            if doubled <= next_cap {
+                next_cap = need
+            }else { next_cap = doubled }
+        }
+        var next = raw_alloc(next_cap)
+        for i in 0..self.len {
+            if i < self.len {
+                next[i] = self.ptr[i]
+            }
+        }
+        raw_free(self.ptr, self.cap)
+        self.ptr = next
+        self.cap = next_cap
+        return ()
+    }
+
+    /// Writes bytes or text to the selected output destination.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `bytes[]`: The input used by this operation.
+    pub fun write(&self, bytes[]: U8)-> () {
+        var need = self.len + bytes.len()
+        self.ensure(need)
+        for i in 0..bytes.len() {
+            if i < bytes.len() {
+                self.ptr[self.len + i] = bytes[i]
+            }
+        }
+        self.len = need
+        return ()
+    }
+
+    /// Releases backing storage owned by this value or raw allocation.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Safety
+    /// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+    /// range, alignment, and overlap requirements imposed by the underlying primitive.
+    pub fun free(&self)-> () {
+        raw_free(self.ptr, self.cap)
+        self.ptr = 0 as *U8
+        self.len = 0
+        self.cap = 0
+        return ()
+    }
+}
+
+/// Performs the `raw free` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `cap`: The requested capacity in elements or bytes.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+pub fun raw_free(ptr: *U8, cap: USize)-> () {
+    if ptr as USize == 0 or cap == 0 {
+        return ()
+    }
+    memory:release(ptr, cap)
+    return ()
+}
+
+/// Performs the `new buffer` operation used by `core:fmt`.
+///
+/// # Returns
+/// The `FormatBuffer` value produced by this operation.
+pub fun new_buffer()-> FormatBuffer {
+    return FormatBuffer:new()
+}
+
+/// Performs the `write fill` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `sink`: A callback that receives rendered byte fragments.
+/// - @param `fill`: The padding byte used by the formatting operation.
+/// - @param `count`: The number of units to write or process.
+pub fun write_fill(sink: ([]U8) => (), fill: U8, count: USize)-> () {
+    for _ in 0..count {
+        write_byte(sink, fill)
+    }
+    return ()
+}
+
+/// Performs the `write padded` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `sink`: A callback that receives rendered byte fragments.
+/// - @param `spec`: The input used by this operation.
+/// - @param `render`: The input used by this operation.
+pub fun write_padded(sink: ([]U8) => (), spec: FormatSpec, render: (([]U8) => ()) => ())-> () {
+    var buffer = FormatBuffer:new()
+    render([&buffer](bytes: []U8) => {
+        buffer.write(bytes)
+    })
+    var missing: USize = 0
+    if spec.width > buffer.len {
+        missing = spec.width - buffer.len
+    }
+    var left: USize = 0
+    var right: USize = 0
+    if spec.align == 1 {
+        right = missing
+    } else if spec.align == 2 {
+        left = missing / 2
+        right = missing - left
+    } else {
+        left = missing
+    }
+    write_fill(sink, spec.fill, left)
+    sink([]U8 { ptr: buffer.ptr, len: buffer.len })
+    write_fill(sink, spec.fill, right)
+    buffer.free()
+    return ()
+}
+
+/// Performs the `pow10 u64` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `precision`: The requested number of fractional decimal digits.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun pow10_u64(precision: USize)-> U64 {
+    var scale: U64 = 1
+    for _ in 0..precision {
+        scale *= 10
+    }
+    return scale
+}
+
+/// Performs the `write float` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `precision`: The requested number of fractional decimal digits.
+/// - @param `sink`: A callback that receives rendered byte fragments.
+pub fun write_float(value: F64, precision: USize, sink: ([]U8) => ())-> () {
+    var v = value
+    if v < 0.0 {
+        write_byte(sink, 45)
+        v = -v
+    }
+    var scale = pow10_u64(precision)
+    var whole = v as U64
+    var frac = ((v - (whole as F64)) * (scale as F64) + 0.5) as U64
+    /* Rounding applies even to `{:.0f}`: precision zero suppresses the
+       decimal point, not the carry into the whole part. */
+    if frac >= scale {
+        whole += 1
+        frac = 0
+    }
+    write_unsigned_base(whole as U128, 10, "0123456789", sink)
+    if precision == 0 {
+        return ()
+    }
+    write_byte(sink, 46)
+    var div = scale / 10
+    for _ in 0..precision {
+        write_byte(sink, ((frac / div) % 10) as U8 + 48)
+        if div > 1 {
+            div = div / 10
+        }
+    }
+    return ()
+}
+
+/// Writes pre-parsed formatting arguments to standard output.
+///
+/// # Parameters
+/// - @param `sink`: A callback that receives rendered byte fragments.
+/// - @param `args`: The input values processed by this operation.
+pub fun write_args(sink: ([]U8) => (), args: FormatArgs)-> () {
+    args.render(sink)
+}
+
+/// Performs the `write byte` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `sink`: A callback that receives rendered byte fragments.
+/// - @param `byte`: The input used by this operation.
+pub fun write_byte(sink: ([]U8) => (), byte: U8)-> () {
+    /* The sink consumes synchronously. Keep the byte in this frame and pass
+       an explicit one-element slice; no String or heap allocation is needed. */
+    var local = byte
+    sink([]U8 { ptr: &local, len: 1 })
+}
+
+/// Performs the `write unsigned base` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `base`: The input used by this operation.
+/// - @param `digits`: The input values processed by this operation.
+/// - @param `sink`: A callback that receives rendered byte fragments.
+pub fun write_unsigned_base(value: U128, base: U128, digits: []U8, sink: ([]U8) => ())-> () {
+    if value >= base {
+        write_unsigned_base(value / base, base, digits, sink)
+    }
+    write_byte(sink, digits[(value % base) as USize])
+}
+
+/// Performs the `write signed decimal` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `sink`: A callback that receives rendered byte fragments.
+pub fun write_signed_decimal(value: I128, sink: ([]U8) => ())-> () {
+    if value < 0 {
+        write_byte(sink, 45)
+        /* The conversion stays in the formatter contract.  No String is made. */
+        write_unsigned_base((-value) as U128, 10, "0123456789", sink)
+        return
+    }
+    write_unsigned_base(value as U128, 10, "0123456789", sink)
+}
+
+/// Performs the `write float6` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+/// - @param `sink`: A callback that receives rendered byte fragments.
+pub fun write_float6(value: F64, sink: ([]U8) => ())-> () {
+    write_float(value, 6, sink)
+    return ()
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: String)-> String {
+    return value
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value[]`: The input used by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value[]: U8)-> String {
+    return String:from(value)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: Bool)-> String {
+    if value {
+        return String:from("true")
+    } else {
+        return String:from("false")
+    }
+}
+
+/// Performs the `raw alloc` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `cap`: The requested capacity in elements or bytes.
+///
+/// # Returns
+/// The `*U8` value produced by this operation.
+///
+/// # Safety
+/// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+/// range, alignment, and overlap requirements imposed by the underlying primitive.
+pub fun raw_alloc(cap: USize)-> *U8 {
+    return memory:allocate_or_null(cap)
+}
+
+/// Performs the `digit to byte` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `digit`: The input used by this operation.
+///
+/// # Returns
+/// The `U8` value produced by this operation.
+pub fun digit_to_byte(digit: U8)-> U8 {
+    return 48 + digit
+}
+
+/// Performs the `u128 to string` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun u128_to_string(value: U128)-> String {
+    var out = raw_alloc(64)
+    var tmp = raw_alloc(64)
+    var n = value
+    var count: USize = 0
+    var out_len: USize = 0
+    if n == 0 {
+        out[0] = 48
+        return String { ptr: out, len: 1, cap: 64, owned: true }
+    }
+    for _ in 0..39 {
+        if n > 0 {
+            tmp[count] = digit_to_byte((n % 10) as U8)
+            count = count + 1
+            n = n / 10
+        }
+    }
+    for i in 0..39 {
+        if i < count {
+            var idx = count - i - 1
+            out[out_len] = tmp[idx]
+            out_len = out_len + 1
+        }
+    }
+    return String { ptr: out, len: out_len, cap: 64, owned: true }
+}
+
+/// Performs the `i128 negative to string` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun i128_negative_to_string(value: I128)-> String {
+    var out = raw_alloc(65)
+    out[0] = 45
+    var body = u128_to_string((-value) as U128)
+    var out_len: USize = 1
+    for i in 0..63 {
+        if i < body.len {
+            out[i + 1] = body.ptr[i]
+            out_len = out_len + 1
+        }
+    }
+    return String { ptr: out, len: out_len, cap: 65, owned: true }
+}
+
+/// Performs the `i128 to string` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun i128_to_string(value: I128)-> String {
+    if value < 0 {
+        return i128_negative_to_string(value)
+    } else {
+        return u128_to_string(value as U128)
+    }
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: U8)-> String {
+    return u128_to_string(value as U128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: U16)-> String {
+    return u128_to_string(value as U128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: U32)-> String {
+    return u128_to_string(value as U128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: U64)-> String {
+    return u128_to_string(value as U128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: U128)-> String {
+    return u128_to_string(value)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: USize)-> String {
+    return u128_to_string(value as U128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: I8)-> String {
+    return i128_to_string(value as I128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: I16)-> String {
+    return i128_to_string(value as I128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: I32)-> String {
+    return i128_to_string(value as I128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: I64)-> String {
+    return i128_to_string(value as I128)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: I128)-> String {
+    return i128_to_string(value)
+}
+
+/// Performs the `pad6 to buffer` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `out`: The input used by this operation.
+/// - @param `start`: The inclusive starting position.
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `USize` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun pad6_to_buffer(out: *U8, start: USize, value: U64)-> USize {
+    var div: U64 = 100000
+    var pos = start
+    for _ in 0..6 {
+        var digit = (value / div) % 10
+        out[pos] = digit_to_byte(digit as U8)
+        pos += 1
+        if div > 1 {
+            div = div / 10
+        }
+    }
+    return pos
+}
+
+/// Performs the `f64 to string` operation used by `core:fmt`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun f64_to_string(value: F64)-> String {
+    var out = raw_alloc(96)
+    var pos: USize = 0
+    var v = value
+    if v < 0.0 {
+        out[pos] = 45
+        pos += 1
+        v = -v
+    }
+
+    /* Round rather than truncate the fractional field.  This matters when an
+       F32 such as 12.2 is promoted to F64 for formatting: its binary value is
+       slightly below the decimal literal and truncation would print 12.199999. */
+    var whole = v as U64
+    var frac = ((v - (whole as F64)) * 1000000.0 + 0.5) as U64
+    if frac >= 1000000 {
+        whole += 1
+        frac = 0
+    }
+    var whole_str = u128_to_string(whole as U128)
+    for i in 0..64 {
+        if i < whole_str.len {
+            out[pos] = whole_str.ptr[i]
+            pos += 1
+        }
+    }
+    out[pos] = 46
+    pos += 1
+    pos = pad6_to_buffer(out, pos, frac)
+    return String { ptr: out, len: pos, cap: 96, owned: true }
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: F32)-> String {
+    return f64_to_string(value as F64)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: F64)-> String {
+    return f64_to_string(value)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: F16)-> String {
+    return f64_to_string(value as F64)
+}
+
+/// Converts this value to an owned Grove string.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun to_string(value: F128)-> String {
+    return f64_to_string(value as F64)
+}

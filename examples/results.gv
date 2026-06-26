@@ -1,0 +1,13 @@
+fun divide(left: I32, right: I32)-> Result<I32, String> {
+    if right == 0 {
+        return Result:Err(String:from("division by zero"))
+    }
+    return Result:Ok(left / right)
+}
+
+fun main() {
+    match divide(84, 2) {
+        Result:Ok(value) => println("{}", value),
+        Result:Err(error) => eprintln("{}", error),
+    }
+}

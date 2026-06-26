@@ -1,0 +1,6 @@
+use super:ffi
+
+fun main() -> () {
+    @[warn(unused)]
+    var values: Vec<ffi:Type> = Vec<ffi:Type>:new()
+}

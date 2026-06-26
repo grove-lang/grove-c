@@ -1,0 +1,57 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:entropy
+//
+// Target entropy backend. It owns partial getrandom completion and the
+// low-level clock/process tuple used only as a best-effort fallback seed.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:internal:syscall
+use core:internal:linux
+
+pub struct ClockWords {
+    pub seconds: I64,
+    pub nanoseconds: I64,
+}
+
+pub struct ClockSeed {
+    pub seconds: U64,
+    pub nanoseconds: U64,
+    pub process_id: U64,
+    pub thread_id: U64,
+}
+
+pub fun fill_entropy(ptr: *U8, len: USize)-> Result<(), String> {
+    var sys = linux:Sysno:get()
+    var offset: USize = 0
+    for _ in 0.. {
+        if offset == len {
+            return Result:Ok()
+        }
+        var count = syscall:syscall3(
+            sys.getrandom,
+            (ptr + offset) as I64,
+            (len - offset) as I64,
+            0,
+        )
+        if count == -linux:EINTR {
+        } else if count <= 0 {
+            return Result:Err(String:from("getrandom failed"))
+        } else {
+            offset += count as USize
+        }
+    }
+}
+
+pub fun clock_seed()-> ClockSeed {
+    var sys = linux:Sysno:get()
+    var words = ClockWords { seconds: 0, nanoseconds: 0 }
+    syscall:syscall2(sys.clock_gettime, 1, &words as I64)
+    return ClockSeed {
+        seconds: words.seconds as U64,
+        nanoseconds: words.nanoseconds as U64,
+        process_id: syscall:syscall0(sys.getpid) as U64,
+        thread_id: syscall:syscall0(sys.gettid) as U64,
+    }
+}

@@ -1,0 +1,335 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:rng
+//
+// # Pseudo-random generation
+//
+// Provides a stateful pseudo-random number generator with seed, entropy, range, byte-fill, and
+// state-construction APIs.
+//
+// # Scope and invariants
+//
+// This generator is intended for general-purpose randomized behavior, not cryptographic security
+// unless a separate security guarantee is documented.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:mem
+use core:internal:backend:entropy as random
+
+/// A mutable pseudo-random generator state.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Rng {
+    /// `s0` is part of this type’s source-level representation.
+    s0: U64,
+
+    /// `s1` is part of this type’s source-level representation.
+    s1: U64,
+
+    /// `s2` is part of this type’s source-level representation.
+    s2: U64,
+
+    /// `s3` is part of this type’s source-level representation.
+    s3: U64,
+
+    /// Creates a generator initialized from a deterministic seed.
+    ///
+    /// # Parameters
+    /// - @param `seed`: A deterministic seed value.
+    ///
+    /// # Returns
+    /// The `Rng` value produced by this operation.
+    pub fun seed(seed: U64)-> Rng {
+        var st = seed
+        if st == 0 {
+            st = 11400714819323198485
+        }
+        return Rng {
+            s0: splitmix64_next(st),
+            s1: splitmix64_next(st),
+            s2: splitmix64_next(st),
+            s3: splitmix64_next(st),
+        }
+    }
+
+    /// Creates a generator from an explicit internal state.
+    ///
+    /// # Parameters
+    /// - @param `s0`: The first generator state word.
+    /// - @param `s1`: The second generator state word.
+    /// - @param `s2`: The third generator state word.
+    /// - @param `s3`: The fourth generator state word.
+    ///
+    /// # Returns
+    /// The `Rng` value produced by this operation.
+    pub fun from_state(s0: U64, s1: U64, s2: U64, s3: U64)-> Rng {
+        var a = s0
+        var b = s1
+        var c = s2
+        var d = s3
+        if a == 0 and b == 0 and c == 0 and d == 0 {
+            return Rng:seed(1)
+        }
+        return Rng { s0: a, s1: b, s2: c, s3: d }
+    }
+
+    /// Creates a generator seeded from operating-system entropy when available.
+    ///
+    /// # Returns
+    /// A `Result<Rng, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun from_entropy()-> Result<Rng, String> {
+        match mem:alloc_bytes(32) {
+            Result:Ok(bytes) => {
+                match random:fill_entropy(bytes.ptr, 32) {
+                    Result:Err(error) => {
+                        return Result:Err(error)
+                    },
+                    Result:Ok() => {
+                        return Result:Ok(Rng:from_state(
+                            read_le_u64(bytes.ptr, 0),
+                            read_le_u64(bytes.ptr, 8),
+                            read_le_u64(bytes.ptr, 16),
+                            read_le_u64(bytes.ptr, 24)
+                        ))
+                    },
+                }
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Creates a generator seeded from clock-derived data.
+    ///
+    /// # Returns
+    /// The `Rng` value produced by this operation.
+    pub fun from_clock()-> Rng {
+        var seed = random:clock_seed()
+        var mixed = seed.seconds ^ rotl64(seed.nanoseconds, 17) ^ (seed.process_id << 32) ^ seed.thread_id ^ 11400714819323198485
+        return Rng:seed(mixed)
+    }
+
+    /// Creates a generator seeded from time-derived data.
+    ///
+    /// # Returns
+    /// The `Rng` value produced by this operation.
+    pub fun from_time()-> Rng {
+        match Rng:from_entropy() {
+            Result:Ok(rng) => {
+                return rng
+            },
+            Result:Err(_) => {
+                return Rng:from_clock()
+            },
+        }
+    }
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Returns
+    /// The `Rng` value produced by this operation.
+    pub fun new()-> Rng {
+        return Rng:from_time()
+    }
+
+    /// Generates the next unsigned 64-bit pseudo-random value.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Returns
+    /// The `U64` value produced by this operation.
+    pub fun next_u64(&self)-> U64 {
+        var result = rotl64(self.s1 * 5, 7) * 9
+        var t = self.s1 << 17
+        self.s2 = self.s2 ^ self.s0
+        self.s3 = self.s3 ^ self.s1
+        self.s1 = self.s1 ^ self.s2
+        self.s0 = self.s0 ^ self.s3
+        self.s2 = self.s2 ^ t
+        self.s3 = rotl64(self.s3, 45)
+        return result
+    }
+
+    /// Generates the next unsigned 32-bit pseudo-random value.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun next_u32(&self)-> U32 {
+        return (self.next_u64() >> 32) as U32
+    }
+
+    /// Generates the next pseudo-random boolean value.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun next_bool(&self)-> Bool {
+        return ((self.next_u64() >> 63) as U64) == 1
+    }
+
+    /// Generates the next pseudo-random byte.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Returns
+    /// The `U8` value produced by this operation.
+    pub fun next_byte(&self)-> U8 {
+        return (self.next_u64() >> 56) as U8
+    }
+
+    /// Generates a pseudo-random unsigned value within the requested range semantics.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `min`: The lower range bound.
+    /// - @param `max`: The upper range bound.
+    ///
+    /// # Returns
+    /// The `U64` value produced by this operation.
+    pub fun range_u64(&self, min: U64, max: U64)-> U64 {
+        if max <= min {
+            return min
+        }
+        var span = max - min
+        var limit: U64 = 0
+        limit -= 1
+        limit = limit - (limit % span)
+        var x = self.next_u64()
+        for _ in 0..64 {
+            if x >= limit {
+                x = self.next_u64()
+            }
+        }
+        return min + (x % span)
+    }
+
+    /// Generates a pseudo-random signed value within the requested range semantics.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `min`: The lower range bound.
+    /// - @param `max`: The upper range bound.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    pub fun range_i32(&self, min: I32, max: I32)-> I32 {
+        if max <= min {
+            return min
+        }
+        var span = (max - min) as U64
+        return min + (self.range_u64(0, span) as I32)
+    }
+
+    /// Generates a pseudo-random platform-sized unsigned value within the requested range semantics.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `min`: The lower range bound.
+    /// - @param `max`: The upper range bound.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun range_usize(&self, min: USize, max: USize)-> USize {
+        if max <= min {
+            return min
+        }
+        return (self.range_u64(min as U64, max as U64)) as USize
+    }
+
+    /// Writes the supplied value across the target byte range or collection.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `bytes[]`: The input used by this operation.
+    pub fun fill(&self, bytes[]: U8)-> () {
+        var i: USize = 0
+        for _ in 0..bytes.len() {
+            if i < bytes.len() {
+                var x = self.next_u64()
+                var j: USize = 0
+                for _ in 0..8 {
+                    if i < bytes.len() and j < 8 {
+                        bytes[i] = (x % 256) as U8
+                        x = x >> 8
+                        i += 1
+                        j += 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Rotates a 64-bit value left by the requested bit count.
+///
+/// # Parameters
+/// - @param `x`: The input used by this operation.
+/// - @param `k`: The input used by this operation.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun rotl64(x: U64, k: U64)-> U64 {
+    return (x << k) | (x >> (64 - k))
+}
+
+/// Performs the `splitmix64 next` operation used by `core:rng`.
+///
+/// # Parameters
+/// - @param `&state`: The mutable receiver value.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+pub fun splitmix64_next(&state: U64)-> U64 {
+    state += 11400714819323198485
+    var z = state
+    z = (z ^ (z >> 30)) * 13787848793156543929
+    z = (z ^ (z >> 27)) * 10723151780598845931
+    return z ^ (z >> 31)
+}
+
+/// Performs the `read le u64` operation used by `core:rng`.
+///
+/// # Parameters
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `off`: The input used by this operation.
+///
+/// # Returns
+/// The `U64` value produced by this operation.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+pub fun read_le_u64(ptr: *U8, off: USize)-> U64 {
+    var v: U64 = 0
+    v = v | ((ptr[off + 0] as U64) << 0)
+    v = v | ((ptr[off + 1] as U64) << 8)
+    v = v | ((ptr[off + 2] as U64) << 16)
+    v = v | ((ptr[off + 3] as U64) << 24)
+    v = v | ((ptr[off + 4] as U64) << 32)
+    v = v | ((ptr[off + 5] as U64) << 40)
+    v = v | ((ptr[off + 6] as U64) << 48)
+    v = v | ((ptr[off + 7] as U64) << 56)
+    return v
+}

@@ -1,0 +1,22 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'open3'
+require 'pathname'
+
+prefix = Pathname.new(ARGV.fetch(0, '/usr'))
+commands = [prefix.join('bin', 'gvc'), prefix.join('bin', 'grove')]
+environment = {
+  'GROVE_HOME' => nil,
+  'GROVE_TOOLCHAIN' => nil,
+  'GROVE_CORE_MANIFEST' => nil,
+  'GROVE_TARGET_ROOT' => nil
+}
+commands.each do |command|
+  abort "runtime-discovery: missing launcher: #{command}" unless command.executable?
+  output, status = Open3.capture2e(environment, command.to_s, 'toolchain', 'doctor', '--no-color')
+  abort "runtime-discovery: #{command} failed\n#{output}" unless status.success?
+  abort "runtime-discovery: #{command} did not resolve a ready runtime\n#{output}" unless output.include?('status:    ready')
+end
+puts "runtime discovery: #{prefix.join('lib', 'grove')}"

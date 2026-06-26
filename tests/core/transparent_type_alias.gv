@@ -1,0 +1,15 @@
+pub type Context = *U8
+pub type Handle<T> = *T
+
+@[abi("C"), warn(unused)]
+extern {
+    pub fun gllvm_context_create() -> Context
+    pub fun gllvm_context_dispose(context: Context) -> ()
+    pub fun gllvm_handle_create() -> Handle<U8>
+    pub fun gllvm_handle_dispose(handle: Handle<U8>) -> ()
+}
+
+fun main() -> () {
+    gllvm_context_dispose(gllvm_context_create())
+    gllvm_handle_dispose(gllvm_handle_create())
+}

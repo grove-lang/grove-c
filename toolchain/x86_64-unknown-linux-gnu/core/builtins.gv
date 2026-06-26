@@ -1,0 +1,20 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:builtins
+//
+// # Standard-library builtins facade
+//
+// Provides the stable module entry point for core-library compiler intrinsics. Raw declarations
+// live in the nested `core:builtins:*` modules.
+//
+// # Scope and invariants
+//
+// This facade intentionally stays thin so low-level capabilities remain explicit in source imports.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:builtins:mem

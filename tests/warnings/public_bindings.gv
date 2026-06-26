@@ -1,0 +1,4 @@
+pub const STATUS_OK: I32 = 0
+pub const STATUS_FAILED: I32 = 1
+
+fun main() -> () {}

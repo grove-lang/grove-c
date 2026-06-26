@@ -1,0 +1,12 @@
+use std:process.Command
+
+fun main()-> I32 {
+    var command = Command:new("sh")
+    command.arg("-c").unwrap()
+    command.arg("exit 23").unwrap()
+
+    var status = command.status().unwrap()
+    if not status.exited() { return 1 }
+    if status.exit_code().unwrap() != 23 { return 2 }
+    return 0
+}

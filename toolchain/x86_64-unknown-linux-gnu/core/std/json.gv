@@ -1,0 +1,728 @@
+///////////////////////////////////////////////////////////////////////////////
+// std:json
+//
+// RFC 8259 JSON parser and writer. This is an ordinary Grove library: it owns
+// the syntax, Unicode handling and data model, with no compiler builtin or
+// special module-resolution path.
+///////////////////////////////////////////////////////////////////////////////
+
+use std:text.StringBuilder
+use std:utf8
+use std:fs
+
+pub enum JsonErrorKind {
+    UnexpectedEof,
+    UnexpectedToken,
+    InvalidString,
+    InvalidEscape,
+    InvalidUnicode,
+    InvalidNumber,
+    DuplicateKey,
+    Allocation,
+    Io,
+    NonFiniteNumber,
+}
+
+pub struct JsonError {
+    pub kind: JsonErrorKind,
+    pub message: String,
+    pub offset: USize,
+    pub line: USize,
+    pub column: USize,
+}
+
+pub enum JsonValueKind {
+    Null,
+    Boolean,
+    Integer,
+    Float,
+    String,
+    Array,
+    Object,
+}
+
+pub struct JsonArray {
+    pub values: Vec<JsonValue>,
+
+    pub fun new()-> JsonArray {
+        return JsonArray { values: Vec<JsonValue>:new() }
+    }
+
+    pub fun len(self)-> USize {
+        return self.values.len()
+    }
+
+    pub fun is_empty(self)-> Bool {
+        return self.values.is_empty()
+    }
+
+    pub fun get(self, index: USize)-> Option<JsonValue> {
+        return self.values.get(index)
+    }
+
+    pub fun push(&self, value: JsonValue)-> Result<(), JsonError> {
+        return json_push(self.values, value)
+    }
+}
+
+pub struct JsonMember {
+    pub key: String,
+    pub value: JsonValue,
+}
+
+pub struct JsonObject {
+    pub members: Vec<JsonMember>,
+
+    pub fun new()-> JsonObject {
+        return JsonObject { members: Vec<JsonMember>:new() }
+    }
+
+    pub fun len(self)-> USize {
+        return self.members.len()
+    }
+
+    pub fun is_empty(self)-> Bool {
+        return self.members.is_empty()
+    }
+
+    pub fun get(self, key: String)-> Option<JsonValue> {
+        for index in 0..self.members.len() {
+            var member = self.members.at(index)
+            if member.key.equals(key) {
+                return Option:Some(member.value)
+            }
+        }
+        return Option:None()
+    }
+
+    pub fun contains(self, key: String)-> Bool {
+        match self.get(key) {
+            Option:Some(_) => { return true },
+            Option:None() => { return false },
+        }
+    }
+
+    /// Inserts a new key. Duplicate keys are rejected because accepting them
+    /// makes a config/document API ambiguous across parsers.
+    pub fun insert(&self, key: String, value: JsonValue)-> Result<(), JsonError> {
+        if self.contains(key) {
+            return Result:Err(json_error(JsonErrorKind:DuplicateKey(), "duplicate object key", 0, 0, 0))
+        }
+        return json_push(self.members, JsonMember { key: key, value: value })
+    }
+
+    /// Replaces an existing key or inserts it. The previous value is returned
+    /// when a replacement happened, preserving member order.
+    pub fun set(&self, key: String, value: JsonValue)-> Result<Option<JsonValue>, JsonError> {
+        for index in 0..self.members.len() {
+            var member = self.members.at(index)
+            if member.key.equals(key) {
+                var previous = member.value
+                member.value = value
+                match self.members.set(index, member) {
+                    Result:Ok() => { return Result:Ok(Option:Some(previous)) },
+                    Result:Err(_) => { return Result:Err(json_allocation_error()) },
+                }
+            }
+        }
+        self.insert(key, value)?
+        return Result:Ok(Option:None())
+    }
+
+    pub fun member(self, index: USize)-> Option<JsonMember> {
+        return self.members.get(index)
+    }
+}
+
+pub enum JsonValue {
+    Null,
+    Boolean(Bool),
+    Integer(I64),
+    Float(F64),
+    String(String),
+    Array(JsonArray),
+    Object(JsonObject),
+}
+
+pub struct JsonWriteOptions {
+    pub pretty: Bool,
+    pub indent: String,
+    pub trailing_newline: Bool,
+
+    pub fun compact()-> JsonWriteOptions {
+        return JsonWriteOptions {
+            pretty: false,
+            indent: String:from("  "),
+            trailing_newline: false,
+        }
+    }
+
+    pub fun pretty_print()-> JsonWriteOptions {
+        return JsonWriteOptions {
+            pretty: true,
+            indent: String:from("  "),
+            trailing_newline: true,
+        }
+    }
+}
+
+pub struct JsonParser {
+    pub source: String,
+    pub offset: USize,
+    pub line: USize,
+    pub column: USize,
+}
+
+fun json_error(kind: JsonErrorKind, message[]: U8, offset: USize, line: USize, column: USize)-> JsonError {
+    return JsonError { kind: kind, message: String:from(message), offset: offset, line: line, column: column }
+}
+
+fun json_allocation_error()-> JsonError {
+    return json_error(JsonErrorKind:Allocation(), "JSON allocation failed", 0, 0, 0)
+}
+
+fun json_push<T>(&items: Vec<T>, value: T)-> Result<(), JsonError> {
+    match items.push(value) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(json_allocation_error()) },
+    }
+}
+
+fun json_builder_byte(&out: StringBuilder, byte: U8)-> Result<(), JsonError> {
+    match out.push(byte) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(json_allocation_error()) },
+    }
+}
+
+fun json_builder_text(&out: StringBuilder, text[]: U8)-> Result<(), JsonError> {
+    match out.append(text) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(json_allocation_error()) },
+    }
+}
+
+fun json_builder_string(&out: StringBuilder, text: String)-> Result<(), JsonError> {
+    match out.append_str(text) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(_) => { return Result:Err(json_allocation_error()) },
+    }
+}
+
+fun parser_new(source: String)-> JsonParser {
+    return JsonParser { source: source, offset: 0, line: 1, column: 1 }
+}
+
+fun parser_eof(parser: JsonParser)-> Bool {
+    return parser.offset >= parser.source.len()
+}
+
+fun parser_error(parser: JsonParser, kind: JsonErrorKind, message[]: U8)-> JsonError {
+    return json_error(kind, message, parser.offset, parser.line, parser.column)
+}
+
+fun parser_peek(parser: JsonParser)-> Option<U8> {
+    if parser_eof(parser) { return Option:None() }
+    return Option:Some(parser.source.bytes()[parser.offset])
+}
+
+/// Advances one JSON source byte. CRLF is tracked as one logical newline for
+/// diagnostics while still consuming both bytes.
+fun parser_advance(&parser: JsonParser)-> Option<U8> {
+    if parser_eof(parser) { return Option:None() }
+    var byte = parser.source.bytes()[parser.offset]
+    parser.offset += 1
+    if byte == 13 {
+        if not parser_eof(parser) and parser.source.bytes()[parser.offset] == 10 {
+            parser.offset += 1
+        }
+        parser.line += 1
+        parser.column = 1
+    } else if byte == 10 {
+        parser.line += 1
+        parser.column = 1
+    } else {
+        parser.column += 1
+    }
+    return Option:Some(byte)
+}
+
+fun parser_take(&parser: JsonParser, expected: U8)-> Bool {
+    match parser_peek(parser) {
+        Option:Some(byte) => {
+            if byte != expected { return false }
+            parser_advance(parser)
+            return true
+        },
+        Option:None() => { return false },
+    }
+}
+
+fun json_whitespace(byte: U8)-> Bool {
+    return byte == 32 or byte == 9 or byte == 10 or byte == 13
+}
+
+fun parser_skip_whitespace(&parser: JsonParser)-> () {
+    for _ in 0..parser.source.len() + 1 {
+        match parser_peek(parser) {
+            Option:Some(byte) => {
+                if json_whitespace(byte) { parser_advance(parser) } else { return }
+            },
+            Option:None() => { return },
+        }
+    }
+}
+
+fun hex_value(byte: U8)-> I32 {
+    if byte >= 48 and byte <= 57 { return (byte - 48) as I32 }
+    if byte >= 65 and byte <= 70 { return (byte - 65 + 10) as I32 }
+    if byte >= 97 and byte <= 102 { return (byte - 97 + 10) as I32 }
+    return -1
+}
+
+fun parser_hex4(&parser: JsonParser)-> Result<U32, JsonError> {
+    var value: U32 = 0
+    for _ in 0..4 {
+        match parser_advance(parser) {
+            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "incomplete Unicode escape")) },
+            Option:Some(byte) => {
+                var digit = hex_value(byte)
+                if digit < 0 { return Result:Err(parser_error(parser, JsonErrorKind:InvalidEscape(), "Unicode escape requires four hex digits")) }
+                value = (value << 4) | (digit as U32)
+            },
+        }
+    }
+    return Result:Ok(value)
+}
+
+fun parser_unicode_escape(&parser: JsonParser, &out: StringBuilder)-> Result<(), JsonError> {
+    var codepoint = parser_hex4(parser)?
+    if codepoint >= 55296 and codepoint <= 56319 {
+        if not parser_take(parser, 92) or not parser_take(parser, 117) {
+            return Result:Err(parser_error(parser, JsonErrorKind:InvalidUnicode(), "high surrogate requires a following low surrogate"))
+        }
+        var low = parser_hex4(parser)?
+        if low < 56320 or low > 57343 {
+            return Result:Err(parser_error(parser, JsonErrorKind:InvalidUnicode(), "invalid low surrogate"))
+        }
+        codepoint = 65536 + ((codepoint - 55296) << 10) + (low - 56320)
+    } else if codepoint >= 56320 and codepoint <= 57343 {
+        return Result:Err(parser_error(parser, JsonErrorKind:InvalidUnicode(), "lone low surrogate"))
+    }
+    match utf8:append_scalar(out, codepoint) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(error) => { return Result:Err(JsonError { kind: JsonErrorKind:InvalidUnicode(), message: error.message, offset: parser.offset, line: parser.line, column: parser.column }) },
+    }
+}
+
+fun parse_string(&parser: JsonParser)-> Result<String, JsonError> {
+    if not parser_take(parser, 34) {
+        return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "expected string quote"))
+    }
+    var out = StringBuilder:new()
+    for _ in 0..parser.source.len() + 1 {
+        match parser_advance(parser) {
+            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "unterminated JSON string")) },
+            Option:Some(byte) => {
+                if byte == 34 { return Result:Ok(out.finish()) }
+                if byte < 32 { return Result:Err(parser_error(parser, JsonErrorKind:InvalidString(), "control byte in JSON string")) }
+                if byte == 92 {
+                    match parser_advance(parser) {
+                        Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "incomplete string escape")) },
+                        Option:Some(escape) => {
+                            // Do not use literal payload patterns here. A JSON escape is
+                            // ordinary data, and matching it explicitly keeps this parser
+                            // independent of enum-payload pattern lowering details.
+                            if escape == 34 { json_builder_byte(out, 34)? }
+                            else if escape == 92 { json_builder_byte(out, 92)? }
+                            else if escape == 47 { json_builder_byte(out, 47)? }
+                            else if escape == 98 { json_builder_byte(out, 8)? }
+                            else if escape == 102 { json_builder_byte(out, 12)? }
+                            else if escape == 110 { json_builder_byte(out, 10)? }
+                            else if escape == 114 { json_builder_byte(out, 13)? }
+                            else if escape == 116 { json_builder_byte(out, 9)? }
+                            else if escape == 117 { parser_unicode_escape(parser, out)? }
+                            else { return Result:Err(parser_error(parser, JsonErrorKind:InvalidEscape(), "unknown JSON string escape")) }
+                        },
+                    }
+                } else if byte >= 128 {
+                    var start = parser.offset - 1
+                    var scalar: utf8:Utf8Scalar = utf8:Utf8Scalar { value: 0, width: 0 }
+                    match utf8:decode_at(parser.source.bytes(), start) {
+                        Result:Ok(value) => { scalar = value },
+                        Result:Err(error) => { return Result:Err(JsonError { kind: JsonErrorKind:InvalidUnicode(), message: error.message, offset: error.offset, line: parser.line, column: parser.column }) },
+                    }
+                    json_builder_byte(out, byte)?
+                    for _ in 1..scalar.width {
+                        match parser_advance(parser) {
+                            Option:Some(next) => { json_builder_byte(out, next)? },
+                            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "truncated UTF-8 JSON string")) },
+                        }
+                    }
+                } else {
+                    json_builder_byte(out, byte)?
+                }
+            },
+        }
+    }
+    return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "unterminated JSON string"))
+}
+
+fun parser_expect_literal(&parser: JsonParser, literal[]: U8)-> Result<(), JsonError> {
+    for index in 0..literal.len() {
+        match parser_advance(parser) {
+            Option:Some(byte) => {
+                if byte != literal[index] { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "invalid JSON literal")) }
+            },
+            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "incomplete JSON literal")) },
+        }
+    }
+    return Result:Ok()
+}
+
+fun decimal_digit(byte: U8)-> Bool {
+    return byte >= 48 and byte <= 57
+}
+
+fun number_slice(parser: JsonParser, start: USize)-> Result<String, JsonError> {
+    match parser.source.slice(start, parser.offset) {
+        Result:Ok(value) => { return Result:Ok(value) },
+        Result:Err(_) => { return Result:Err(parser_error(parser, JsonErrorKind:Allocation(), "cannot allocate JSON number")) },
+    }
+}
+
+fun parse_number(&parser: JsonParser)-> Result<JsonValue, JsonError> {
+    var start = parser.offset
+    var floating = false
+    var saw_exponent = false
+    parser_take(parser, 45)
+
+    match parser_peek(parser) {
+        Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "incomplete JSON number")) },
+        Option:Some(first) => {
+            if first == 48 {
+                parser_advance(parser)
+                match parser_peek(parser) {
+                    Option:Some(next) => {
+                        if decimal_digit(next) {
+                            return Result:Err(parser_error(parser, JsonErrorKind:InvalidNumber(), "leading zero in JSON number"))
+                        }
+                    },
+                    Option:None() => {},
+                }
+            } else {
+                if not decimal_digit(first) {
+                    return Result:Err(parser_error(parser, JsonErrorKind:InvalidNumber(), "JSON number requires digits"))
+                }
+                for _ in 0..parser.source.len() + 1 {
+                    match parser_peek(parser) {
+                        Option:Some(next) => { if decimal_digit(next) { parser_advance(parser) } else { break } },
+                        Option:None() => { break },
+                    }
+                }
+            }
+        },
+    }
+
+    if parser_take(parser, 46) {
+        floating = true
+        match parser_peek(parser) {
+            Option:Some(byte) => { if not decimal_digit(byte) { return Result:Err(parser_error(parser, JsonErrorKind:InvalidNumber(), "fraction requires digits")) } },
+            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "incomplete JSON fraction")) },
+        }
+        for _ in 0..parser.source.len() + 1 {
+            match parser_peek(parser) {
+                Option:Some(byte) => { if decimal_digit(byte) { parser_advance(parser) } else { break } },
+                Option:None() => { break },
+            }
+        }
+    }
+
+    match parser_peek(parser) {
+        Option:Some(marker) => {
+            if marker == 69 or marker == 101 {
+                floating = true
+                saw_exponent = true
+                parser_advance(parser)
+            }
+        },
+        Option:None() => {},
+    }
+
+    if saw_exponent {
+        match parser_peek(parser) {
+            Option:Some(sign) => {
+                if sign == 43 or sign == 45 { parser_advance(parser) }
+            },
+            Option:None() => {},
+        }
+        match parser_peek(parser) {
+            Option:Some(byte) => { if not decimal_digit(byte) { return Result:Err(parser_error(parser, JsonErrorKind:InvalidNumber(), "exponent requires digits")) } },
+            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "incomplete JSON exponent")) },
+        }
+        for _ in 0..parser.source.len() + 1 {
+            match parser_peek(parser) {
+                Option:Some(byte) => { if decimal_digit(byte) { parser_advance(parser) } else { break } },
+                Option:None() => { break },
+            }
+        }
+    }
+
+    var text = number_slice(parser, start)?
+    if floating {
+        match text.parse_f64() {
+            Result:Ok(value) => { return Result:Ok(JsonValue:Float(value)) },
+            Result:Err(_) => { return Result:Err(parser_error(parser, JsonErrorKind:InvalidNumber(), "cannot parse JSON float")) },
+        }
+    }
+    match text.parse_i64() {
+        Result:Ok(value) => { return Result:Ok(JsonValue:Integer(value)) },
+        Result:Err(_) => { return Result:Err(parser_error(parser, JsonErrorKind:InvalidNumber(), "JSON integer is outside I64 range")) },
+    }
+}
+
+fun parse_array(&parser: JsonParser)-> Result<JsonValue, JsonError> {
+    parser_take(parser, 91)
+    var array = JsonArray:new()
+    parser_skip_whitespace(parser)
+    if parser_take(parser, 93) { return Result:Ok(JsonValue:Array(array)) }
+    for _ in 0..parser.source.len() + 1 {
+        parser_skip_whitespace(parser)
+        array.push(parse_value(parser)?)?
+        parser_skip_whitespace(parser)
+        if parser_take(parser, 93) { return Result:Ok(JsonValue:Array(array)) }
+        if not parser_take(parser, 44) { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "array expects ',' or ']'")) }
+        parser_skip_whitespace(parser)
+    }
+    return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "unterminated JSON array"))
+}
+
+fun parse_object(&parser: JsonParser)-> Result<JsonValue, JsonError> {
+    parser_take(parser, 123)
+    var object = JsonObject:new()
+    parser_skip_whitespace(parser)
+    if parser_take(parser, 125) { return Result:Ok(JsonValue:Object(object)) }
+    for _ in 0..parser.source.len() + 1 {
+        parser_skip_whitespace(parser)
+        match parser_peek(parser) {
+            Option:Some(byte) => {
+                if byte != 34 { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "object key must be a string")) }
+            },
+            Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "object key must be a string")) },
+        }
+        var key = parse_string(parser)?
+        parser_skip_whitespace(parser)
+        if not parser_take(parser, 58) { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "object key expects ':'")) }
+        parser_skip_whitespace(parser)
+        object.insert(key, parse_value(parser)?)?
+        parser_skip_whitespace(parser)
+        if parser_take(parser, 125) { return Result:Ok(JsonValue:Object(object)) }
+        if not parser_take(parser, 44) { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "object expects ',' or '}'")) }
+        parser_skip_whitespace(parser)
+    }
+    return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "unterminated JSON object"))
+}
+
+fun parse_value(&parser: JsonParser)-> Result<JsonValue, JsonError> {
+    parser_skip_whitespace(parser)
+    match parser_peek(parser) {
+        Option:None() => { return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedEof(), "expected JSON value")) },
+        Option:Some(byte) => {
+            if byte == 110 { parser_expect_literal(parser, "null")?; return Result:Ok(JsonValue:Null()) }
+            if byte == 116 { parser_expect_literal(parser, "true")?; return Result:Ok(JsonValue:Boolean(true)) }
+            if byte == 102 { parser_expect_literal(parser, "false")?; return Result:Ok(JsonValue:Boolean(false)) }
+            if byte == 34 { return Result:Ok(JsonValue:String(parse_string(parser)?)) }
+            if byte == 91 { return parse_array(parser) }
+            if byte == 123 { return parse_object(parser) }
+            if byte == 45 or decimal_digit(byte) { return parse_number(parser) }
+            return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "unexpected JSON value"))
+        },
+    }
+}
+
+/// Parses one complete RFC 8259 JSON text. JSON input must be UTF-8 and may
+/// contain only trailing JSON whitespace after its top-level value.
+pub fun parse(source: String)-> Result<JsonValue, JsonError> {
+    match utf8:validate(source.bytes()) {
+        Result:Ok() => {},
+        Result:Err(error) => { return Result:Err(JsonError { kind: JsonErrorKind:InvalidUnicode(), message: error.message, offset: error.offset, line: 0, column: 0 }) },
+    }
+    var parser = parser_new(source)
+    parser_skip_whitespace(parser)
+    var value = parse_value(parser)?
+    parser_skip_whitespace(parser)
+    if not parser_eof(parser) {
+        return Result:Err(parser_error(parser, JsonErrorKind:UnexpectedToken(), "trailing bytes after JSON value"))
+    }
+    return Result:Ok(value)
+}
+
+pub fun parse_bytes(bytes[]: U8)-> Result<JsonValue, JsonError> {
+    return parse(String:from(bytes))
+}
+
+pub fun parse_file(path: String)-> Result<JsonValue, JsonError> {
+    match fs:read_to_string(path) {
+        Result:Ok(text) => { return parse(text) },
+        Result:Err(message) => { return Result:Err(JsonError { kind: JsonErrorKind:Io(), message: message, offset: 0, line: 0, column: 0 }) },
+    }
+}
+
+pub fun value_kind(value: JsonValue)-> JsonValueKind {
+    match value {
+        JsonValue:Null() => { return JsonValueKind:Null() },
+        JsonValue:Boolean(_) => { return JsonValueKind:Boolean() },
+        JsonValue:Integer(_) => { return JsonValueKind:Integer() },
+        JsonValue:Float(_) => { return JsonValueKind:Float() },
+        JsonValue:String(_) => { return JsonValueKind:String() },
+        JsonValue:Array(_) => { return JsonValueKind:Array() },
+        JsonValue:Object(_) => { return JsonValueKind:Object() },
+    }
+}
+
+pub fun as_bool(value: JsonValue)-> Option<Bool> {
+    match value { JsonValue:Boolean(flag) => { return Option:Some(flag) }, _ => { return Option:None() } }
+}
+
+pub fun as_integer(value: JsonValue)-> Option<I64> {
+    match value { JsonValue:Integer(number) => { return Option:Some(number) }, _ => { return Option:None() } }
+}
+
+pub fun as_float(value: JsonValue)-> Option<F64> {
+    match value { JsonValue:Float(number) => { return Option:Some(number) }, _ => { return Option:None() } }
+}
+
+pub fun as_string(value: JsonValue)-> Option<String> {
+    match value { JsonValue:String(text) => { return Option:Some(text) }, _ => { return Option:None() } }
+}
+
+pub fun as_array(value: JsonValue)-> Option<JsonArray> {
+    match value { JsonValue:Array(items) => { return Option:Some(items) }, _ => { return Option:None() } }
+}
+
+pub fun as_object(value: JsonValue)-> Option<JsonObject> {
+    match value { JsonValue:Object(object) => { return Option:Some(object) }, _ => { return Option:None() } }
+}
+
+fun writer_indent(&out: StringBuilder, options: JsonWriteOptions, depth: USize)-> Result<(), JsonError> {
+    if not options.pretty { return Result:Ok() }
+    for _ in 0..depth {
+        json_builder_string(out, options.indent)?
+    }
+    return Result:Ok()
+}
+
+fun writer_newline(&out: StringBuilder, options: JsonWriteOptions)-> Result<(), JsonError> {
+    if options.pretty { return json_builder_byte(out, 10) }
+    return Result:Ok()
+}
+
+fun writer_hex_digit(value: U8)-> U8 {
+    if value < 10 { return 48 + value }
+    return 97 + (value - 10)
+}
+
+fun writer_string(&out: StringBuilder, value: String)-> Result<(), JsonError> {
+    match utf8:validate(value.bytes()) {
+        Result:Ok() => {},
+        Result:Err(error) => { return Result:Err(JsonError { kind: JsonErrorKind:InvalidUnicode(), message: error.message, offset: error.offset, line: 0, column: 0 }) },
+    }
+    json_builder_byte(out, 34)?
+    for index in 0..value.len() {
+        var byte = value.bytes()[index]
+        if byte == 34 { json_builder_text(out, "\\\"")? }
+        else if byte == 92 { json_builder_text(out, "\\\\")? }
+        else if byte == 8 { json_builder_text(out, "\\b")? }
+        else if byte == 12 { json_builder_text(out, "\\f")? }
+        else if byte == 10 { json_builder_text(out, "\\n")? }
+        else if byte == 13 { json_builder_text(out, "\\r")? }
+        else if byte == 9 { json_builder_text(out, "\\t")? }
+        else if byte < 32 {
+            json_builder_text(out, "\\u00")?
+            json_builder_byte(out, writer_hex_digit(byte >> 4))?
+            json_builder_byte(out, writer_hex_digit(byte & 15))?
+        } else {
+            json_builder_byte(out, byte)?
+        }
+    }
+    return json_builder_byte(out, 34)
+}
+
+fun writer_float(&out: StringBuilder, value: F64)-> Result<(), JsonError> {
+    var text = value.to_string()
+    match text.parse_f64() {
+        Result:Err(_) => { return Result:Err(json_error(JsonErrorKind:NonFiniteNumber(), "JSON cannot encode NaN or infinity", 0, 0, 0)) },
+        Result:Ok(_) => {},
+    }
+    json_builder_string(out, text)?
+    if not text.contains(String:from(".")) and not text.contains(String:from("e")) and not text.contains(String:from("E")) {
+        json_builder_text(out, ".0")?
+    }
+    return Result:Ok()
+}
+
+fun json_write_value(&out: StringBuilder, value: JsonValue, options: JsonWriteOptions, depth: USize)-> Result<(), JsonError> {
+    match value {
+        JsonValue:Null() => { return json_builder_text(out, "null") },
+        JsonValue:Boolean(flag) => {
+            if flag { return json_builder_text(out, "true") }
+            return json_builder_text(out, "false")
+        },
+        JsonValue:Integer(number) => { return json_builder_string(out, number.to_string()) },
+        JsonValue:Float(number) => { return writer_float(out, number) },
+        JsonValue:String(text) => { return writer_string(out, text) },
+        JsonValue:Array(array) => {
+            json_builder_byte(out, 91)?
+            if array.len() == 0 { return json_builder_byte(out, 93) }
+            writer_newline(out, options)?
+            for index in 0..array.len() {
+                writer_indent(out, options, depth + 1)?
+                json_write_value(out, array.get(index).unwrap(), options, depth + 1)?
+                if index + 1 != array.len() { json_builder_byte(out, 44)? }
+                writer_newline(out, options)?
+            }
+            writer_indent(out, options, depth)?
+            return json_builder_byte(out, 93)
+        },
+        JsonValue:Object(object) => {
+            json_builder_byte(out, 123)?
+            if object.len() == 0 { return json_builder_byte(out, 125) }
+            writer_newline(out, options)?
+            for index in 0..object.len() {
+                var member = object.member(index).unwrap()
+                writer_indent(out, options, depth + 1)?
+                writer_string(out, member.key)?
+                json_builder_byte(out, 58)?
+                if options.pretty { json_builder_byte(out, 32)? }
+                json_write_value(out, member.value, options, depth + 1)?
+                if index + 1 != object.len() { json_builder_byte(out, 44)? }
+                writer_newline(out, options)?
+            }
+            writer_indent(out, options, depth)?
+            return json_builder_byte(out, 125)
+        },
+    }
+}
+
+pub fun stringify_with(value: JsonValue, options: JsonWriteOptions)-> Result<String, JsonError> {
+    var out = StringBuilder:new()
+    json_write_value(out, value, options, 0)?
+    if options.trailing_newline { json_builder_byte(out, 10)? }
+    return Result:Ok(out.finish())
+}
+
+pub fun stringify(value: JsonValue)-> Result<String, JsonError> {
+    return stringify_with(value, JsonWriteOptions:compact())
+}
+
+pub fun pretty(value: JsonValue)-> Result<String, JsonError> {
+    return stringify_with(value, JsonWriteOptions:pretty_print())
+}
+
+pub fun write_file(path: String, value: JsonValue)-> Result<(), JsonError> {
+    var text = pretty(value)?
+    match fs:write_string_to(path, text) {
+        Result:Ok() => { return Result:Ok() },
+        Result:Err(message) => { return Result:Err(JsonError { kind: JsonErrorKind:Io(), message: message, offset: 0, line: 0, column: 0 }) },
+    }
+}

@@ -1,0 +1,24 @@
+use std:any
+use std:types
+
+fun main()-> I32 {
+    var integer = any:type_id<I32>()
+    if not integer.equals(any:TypeId:of<I32>()) { return 1 }
+    if integer.equals(any:type_id<F64>()) { return 2 }
+
+    var vec_type = any:type_of<Vec<String>>()
+    if vec_type.size() == 0 { return 3 }
+    if not vec_type.id().equals(any:type_id<Vec<String>>()) { return 4 }
+    if not vec_type.name().contains(str("Vec")) { return 5 }
+
+    if types:size_of<I32>() != 4 { return 6 }
+    if types:size_of<*U8>() != types:size_of<USize>() { return 7 }
+    if not types:is_float<F64>() { return 8 }
+    if types:is_float<I32>() { return 9 }
+
+    var parsed_float = str("1.5").parse<F64>().unwrap()
+    if parsed_float != 1.5 { return 10 }
+    var parsed_integer = str("42").parse<I32>().unwrap()
+    if parsed_integer != 42 { return 11 }
+    return 0
+}

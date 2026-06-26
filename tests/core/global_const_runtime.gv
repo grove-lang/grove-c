@@ -1,0 +1,10 @@
+// A global const may be backed by an ordinary typed expression.
+// It remains immutable; only the representation differs from an LLVM global.
+// `str` arrives transitively through core:prelude and must expand in a
+// module-level initializer exactly as it does inside a function.
+const VERSION: String = str("0.1.0")
+const DIRECT_VERSION: String = String:from("0.1.0")
+
+fun main() {
+    println("{} {}", VERSION, DIRECT_VERSION)
+}

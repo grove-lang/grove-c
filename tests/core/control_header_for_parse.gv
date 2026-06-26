@@ -1,0 +1,9 @@
+use core:io
+
+fun main()-> I32 {
+    var word = "grove"
+    for value in word {
+        io:println("for header still owns this body")
+    }
+    return 0
+}

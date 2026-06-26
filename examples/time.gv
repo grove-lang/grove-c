@@ -1,0 +1,6 @@
+use std:date
+
+fun main() {
+    var now = date:now_utc().unwrap()
+    println("{}", now.rfc3339_utc())
+}

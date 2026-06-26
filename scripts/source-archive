@@ -1,0 +1,60 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Create a reproducible Grove C source archive. The archive keeps the vendored
+# LLVM SDK required by the documented bootstrap path but excludes local output.
+
+require 'digest'
+require 'fileutils'
+require 'optparse'
+require 'pathname'
+require 'shellwords'
+
+ROOT = Pathname.new(File.realpath(File.join(__dir__, '..'))).freeze
+
+options = { version: nil, output: ROOT.join('dist') }
+parser = OptionParser.new do |opts|
+  opts.banner = 'Usage: ./scripts/source-archive [--version VERSION] [--output DIR]'
+  opts.on('--version VERSION', 'archive version; defaults to VERSION') { |value| options[:version] = value }
+  opts.on('--output DIR', 'directory for archive and checksum') { |value| options[:output] = Pathname.new(File.expand_path(value)) }
+  opts.on('-h', '--help', 'print this help') { puts opts; exit 0 }
+end
+begin
+  parser.parse!
+  abort "source-archive: unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
+rescue OptionParser::ParseError => error
+  warn "source-archive: #{error.message}\n#{parser}"
+  exit 2
+end
+
+version = options[:version] || ROOT.join('VERSION').read(encoding: 'UTF-8').strip.downcase.gsub(/\s+/, '-')
+unless version.match?(/\A[0-9a-z][0-9a-z.\-]*\z/)
+  abort "source-archive: invalid version #{version.inspect}"
+end
+
+archive_root = "grove-c-#{version}"
+FileUtils.mkdir_p(options[:output])
+archive = options[:output].join("#{archive_root}-source.tar.gz")
+checksum = Pathname.new("#{archive}.sha256")
+
+# GNU tar is part of the documented Linux host contract. Argument arrays keep
+# paths literal and preserve a stable member order, ownership and timestamp.
+source_name = ROOT.basename.to_s
+excludes = %w[
+  .git build .cache dist out node_modules
+  extensions/vscode-grove/dist extensions/vscode-grove/node_modules
+].map { |relative| "--exclude=#{source_name}/#{relative}" }
+transform = "s,^#{Regexp.escape(source_name)},#{archive_root},"
+command = [
+  'tar', '-C', ROOT.parent.to_s,
+  '--sort=name', '--mtime=@0', '--owner=0', '--group=0', '--numeric-owner',
+  "--transform=#{transform}", *excludes,
+  '-czf', archive.to_s, source_name
+]
+puts "+ #{Shellwords.join(command)}"
+abort 'source-archive: tar failed' unless system(*command)
+
+digest = Digest::SHA256.file(archive.to_s).hexdigest
+checksum.write("#{digest}  #{archive.basename}\n", mode: 'w', encoding: 'UTF-8')
+puts "source-archive: wrote #{archive}"
+puts "source-archive: wrote #{checksum}"

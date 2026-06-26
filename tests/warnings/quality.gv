@@ -1,0 +1,13 @@
+/* Expected post-resolution diagnostics:
+   W102 for unused_parameter, W101 for unused_local, W103 for the println
+   following return. Names beginning with '_' deliberately suppress W101/W102. */
+fun sample(unused_parameter: I32, _intentionally_unused: I32) {
+    var unused_local = 42
+    var _ignored_local = 7
+    return
+    println("unreachable")
+}
+
+fun main() {
+    sample(1, 2)
+}

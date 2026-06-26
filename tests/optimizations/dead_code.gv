@@ -1,0 +1,14 @@
+/* The optimizer must remove `never_called` because it has internal linkage,
+   no address escape, and no path from main or an exported symbol. */
+fun never_called()-> I32 {
+    return 99
+}
+
+inline fun add_one(value: I32)-> I32 {
+    return value + 1
+}
+
+fun main() {
+    var answer = add_one(41)
+    println("{}", answer + 1)
+}

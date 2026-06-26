@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Grove",
+  "scopeName": "source.grove",
+  "patterns": [{ "include": "#comments" }, { "include": "#strings" }, { "include": "#attributes" }, { "include": "#imports" }, { "include": "#declarations" }, { "include": "#keywords" }, { "include": "#types" }, { "include": "#numbers" }, { "include": "#calls" }, { "include": "#operators" }],
+  "repository": {
+    "comments": { "patterns": [
+      { "name": "comment.line.double-slash.grove", "match": "//.*$" },
+      { "name": "comment.block.grove", "begin": "/\\*", "end": "\\*/", "patterns": [{ "include": "#comments" }] }
+    ] },
+    "strings": { "patterns": [
+      { "name": "string.quoted.double.grove", "begin": "\\\"", "end": "\\\"", "patterns": [{ "name": "constant.character.escape.grove", "match": "\\\\(?:[\\\"\\\\nrt0]|x[0-9A-Fa-f]{2}|u\\{[0-9A-Fa-f]+\\})" }] },
+      { "name": "string.quoted.single.grove", "begin": "'", "end": "'", "patterns": [{ "name": "constant.character.escape.grove", "match": "\\\\." }] }
+    ] },
+    "attributes": { "patterns": [
+      { "name": "meta.annotation.directive.group.grove", "begin": "@\\[", "end": "\\]", "beginCaptures": { "0": { "name": "punctuation.definition.annotation.grove" } }, "endCaptures": { "0": { "name": "punctuation.definition.annotation.grove" } }, "patterns": [{ "name": "entity.name.annotation.grove", "match": "\\b[_A-Za-z][_A-Za-z0-9]*(?=\\s*\\()" }] },
+      { "name": "meta.annotation.grove", "match": "@[_A-Za-z][_A-Za-z0-9]*" }
+    ] },
+    "imports": { "patterns": [{
+      "match": "\\b(use)(?:\\s+)([A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*|\\.[A-Za-z_][A-Za-z0-9_]*)*)(?:\\s+(as)\\s+([A-Za-z_][A-Za-z0-9_]*))?",
+      "captures": { "1": { "name": "keyword.control.import.grove" }, "2": { "name": "entity.name.namespace.grove" }, "3": { "name": "keyword.control.import.grove" }, "4": { "name": "entity.name.namespace.alias.grove" } }
+    }] },
+    "declarations": { "patterns": [
+      { "match": "\\b(struct|data|enum|trait|type)\\s+([A-Z][A-Za-z0-9_]*)", "captures": { "1": { "name": "storage.type.declaration.grove" }, "2": { "name": "entity.name.type.grove" } } },
+      { "match": "\\b(fun|macro)\\s+([_A-Za-z][_A-Za-z0-9]*)", "captures": { "1": { "name": "storage.type.function.grove" }, "2": { "name": "entity.name.function.grove" } } },
+      { "match": "\\b(pub)\\s+(?=fun|struct|data|enum|trait|const|val)", "captures": { "1": { "name": "storage.modifier.grove" } } }
+    ] },
+    "keywords": { "patterns": [{ "name": "keyword.control.grove", "match": "\\b(inline|fun|struct|data|enum|trait|impl|for|in|when|delete|defer|if|else|match|return|use|as|pub|const|var|extern|true|false|self)\\b" }] },
+    "types": { "patterns": [
+      { "name": "support.type.builtin.grove", "match": "\\b(I8|I16|I32|I64|I128|ISize|U8|U16|U32|U64|U128|USize|F32|F64|Bool|Char|String|Bytes|Unit|Never|Any|Pointer|Option|Result|Vec)\\b" },
+      { "name": "entity.name.type.grove", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" }
+    ] },
+    "numbers": { "patterns": [{ "name": "constant.numeric.grove", "match": "\\b(?:0[xX][0-9A-Fa-f_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(?:\\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\\b" }] },
+    "calls": { "patterns": [{ "name": "entity.name.function.call.grove", "match": "\\b[_A-Za-z][_A-Za-z0-9]*(?=\\s*\\()" }] },
+    "operators": { "patterns": [{ "name": "keyword.operator.grove", "match": "[-+*/%=&|!<>?]+|(?::)(?=[A-Za-z_])|\\." }] }
+  }
+}

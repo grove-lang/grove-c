@@ -1,0 +1,73 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:octal
+//
+// # Octal formatting
+//
+// Defines octal formatting for signed and unsigned integer values.
+//
+// # Scope and invariants
+//
+// Formatting writes the representation to a byte sink without allocating in this module.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:fmt
+use core:types.SignedInteger
+use core:types.UnsignedInteger
+
+/// Defines the `Octal` trait contract used by `core:octal`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait Octal {
+    /// Writes the octal representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:octal`.
+    fun fmt_octal(self, sink: ([]U8) => ())-> ()
+}
+
+/// Implements `Octal` for `T: UnsignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Octal for T: UnsignedInteger {
+    /// Writes the octal representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:octal`.
+    fun fmt_octal(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 8, "01234567", sink)
+    }
+}
+
+/// Implements `Octal` for `T: SignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Octal for T: SignedInteger {
+    /// Writes the octal representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:octal`.
+    fun fmt_octal(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 8, "01234567", sink)
+    }
+}

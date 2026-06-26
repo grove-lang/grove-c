@@ -1,0 +1,138 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:syscall
+//
+// # Raw Linux syscalls
+//
+// Declares the compiler intrinsics that issue Linux system calls with zero through six integer
+// arguments.
+//
+// # Scope and invariants
+//
+// These intrinsics bypass normal library safety guarantees. Callers must know the platform ABI,
+// syscall number, argument layout, memory validity, and error convention.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+/// Issues a raw Linux system call with no additional arguments.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall0")]
+pub fun syscall0(num: I64)-> I64
+
+/// Issues a raw Linux system call with one additional argument.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+/// - @param `a0`: The first raw syscall argument.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall1")]
+pub fun syscall1(num: I64, a0: I64)-> I64
+
+/// Issues a raw Linux system call with two additional arguments.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+/// - @param `a0`: The first raw syscall argument.
+/// - @param `a1`: The second raw syscall argument.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall2")]
+pub fun syscall2(num: I64, a0: I64, a1: I64)-> I64
+
+/// Issues a raw Linux system call with three additional arguments.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+/// - @param `a0`: The first raw syscall argument.
+/// - @param `a1`: The second raw syscall argument.
+/// - @param `a2`: The third raw syscall argument.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall3")]
+pub fun syscall3(num: I64, a0: I64, a1: I64, a2: I64)-> I64
+
+/// Issues a raw Linux system call with four additional arguments.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+/// - @param `a0`: The first raw syscall argument.
+/// - @param `a1`: The second raw syscall argument.
+/// - @param `a2`: The third raw syscall argument.
+/// - @param `a3`: The fourth raw syscall argument.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall4")]
+pub fun syscall4(num: I64, a0: I64, a1: I64, a2: I64, a3: I64)-> I64
+
+/// Issues a raw Linux system call with five additional arguments.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+/// - @param `a0`: The first raw syscall argument.
+/// - @param `a1`: The second raw syscall argument.
+/// - @param `a2`: The third raw syscall argument.
+/// - @param `a3`: The fourth raw syscall argument.
+/// - @param `a4`: The fifth raw syscall argument.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall5")]
+pub fun syscall5(num: I64, a0: I64, a1: I64, a2: I64, a3: I64, a4: I64)-> I64
+
+/// Issues a raw Linux system call with six additional arguments.
+///
+/// # Parameters
+/// - @param `num`: The Linux syscall number.
+/// - @param `a0`: The first raw syscall argument.
+/// - @param `a1`: The second raw syscall argument.
+/// - @param `a2`: The third raw syscall argument.
+/// - @param `a3`: The fourth raw syscall argument.
+/// - @param `a4`: The fifth raw syscall argument.
+/// - @param `a5`: The sixth raw syscall argument.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Safety
+/// This is a raw Linux syscall boundary. The caller must supply a valid syscall number, ABI-correct
+/// arguments, and any required pointed-to memory.
+@[intrinsic("grove.syscall6")]
+pub fun syscall6(num: I64, a0: I64, a1: I64, a2: I64, a3: I64, a4: I64, a5: I64)-> I64

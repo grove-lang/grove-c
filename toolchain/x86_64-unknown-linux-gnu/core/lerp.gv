@@ -1,0 +1,62 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:lerp
+//
+// # Linear interpolation
+//
+// Defines linear interpolation for floating-point values.
+//
+// # Scope and invariants
+//
+// The interpolation factor is not clamped. Values outside the usual 0..1 interval extrapolate
+// naturally.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:types.Float
+
+/// Defines the `Lerp` trait contract used by `core:lerp`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait Lerp {
+    /// Linearly interpolates from this value toward the target using the supplied factor.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `to`: The interpolation target value.
+    /// - @param `t`: The interpolation factor.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:lerp`.
+    fun lerp(self, to: Self, t: Self)-> Self
+}
+
+/// Implements `Lerp` for `T: Float`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Lerp for T: Float {
+    /// Linearly interpolates from this value toward the target using the supplied factor.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `to`: The interpolation target value.
+    /// - @param `t`: The interpolation factor.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:lerp`.
+    fun lerp(self: T, to: T, t: T)-> T {
+        return self + (to - self) * t
+    }
+}

@@ -1,0 +1,11 @@
+use std:collections.StringMap
+fun main()-> I32 {
+    var symbols = StringMap<I32>:new()
+    symbols.insert(str("alpha"), 1).unwrap()
+    symbols.insert(str("beta"), 2).unwrap()
+    symbols.insert(str("gamma"), 3).unwrap()
+    symbols.remove(str("beta")).unwrap()
+    if symbols.get(str("alpha")).unwrap() != 1 { return 1 }
+    if symbols.contains(str("beta")) { return 1 }
+    return 0
+}

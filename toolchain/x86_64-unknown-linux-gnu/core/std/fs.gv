@@ -1,0 +1,810 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:fs
+//
+// # Filesystem API
+//
+// Provides filesystem paths, files, directory traversal, metadata, and common file-system operations.
+//
+// # Scope and invariants
+//
+// All filesystem state is external and can change between calls. Handle `Result` errors and do not
+// assume paths remain valid after inspection.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string
+use core:result
+use core:mem
+use core:internal:backend:filesystem as fs
+use core:vec.Vec
+
+/// Defines the `FileHandle` data type used by `core:fs`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct FileHandle {
+    /// Operating-system file descriptor.
+    fd: I32,
+
+    /// Performs the `close` operation used by `core:fs`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun close(self)-> Result<(), String> {
+        return close(self)
+    }
+
+    /// Reads bytes from the selected input destination into the supplied buffer.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `buffer[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<USize, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun read(self, buffer[]: U8)-> Result<USize, String> {
+        return read(self, buffer)
+    }
+
+    /// Writes bytes or text to the selected output destination.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `bytes[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<USize, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun write(self, bytes[]: U8)-> Result<USize, String> {
+        return write(self, bytes)
+    }
+
+    /// Performs the `write string` operation used by `core:fs`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `text`: The text or byte text processed by this operation.
+    ///
+    /// # Returns
+    /// A `Result<USize, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun write_string(self, text: String)-> Result<USize, String> {
+        return write_string(self, text)
+    }
+}
+
+/// A platform-neutral opening policy. Public callers describe intent here;
+/// the selected target backend owns flag encoding and pathname ABI details.
+pub struct OpenOptions {
+    read_access: Bool,
+    write_access: Bool,
+    create_missing: Bool,
+    truncate_existing: Bool,
+    append_mode: Bool,
+    permissions: I64,
+
+    pub fun read_only()-> OpenOptions {
+        return OpenOptions { read_access: true, write_access: false, create_missing: false, truncate_existing: false, append_mode: false, permissions: 420 }
+    }
+
+    pub fun write_only()-> OpenOptions {
+        return OpenOptions { read_access: false, write_access: true, create_missing: false, truncate_existing: false, append_mode: false, permissions: 420 }
+    }
+
+    pub fun create()-> OpenOptions {
+        return OpenOptions { read_access: false, write_access: true, create_missing: true, truncate_existing: true, append_mode: false, permissions: 420 }
+    }
+
+    pub fun append()-> OpenOptions {
+        return OpenOptions { read_access: false, write_access: true, create_missing: true, truncate_existing: false, append_mode: true, permissions: 420 }
+    }
+
+    pub fun with_permissions(self, permissions: I64)-> OpenOptions {
+        return OpenOptions {
+            read_access: self.read_access,
+            write_access: self.write_access,
+            create_missing: self.create_missing,
+            truncate_existing: self.truncate_existing,
+            append_mode: self.append_mode,
+            permissions: permissions,
+        }
+    }
+}
+
+/// Opens a path from a semantic access policy. This is the preferred public
+/// entry point; the backend converts policy into target-specific flags.
+pub fun open_with(path: String, options: OpenOptions)-> Result<FileHandle, String> {
+    match fs:open_with_policy(
+        path,
+        options.read_access,
+        options.write_access,
+        options.create_missing,
+        options.truncate_existing,
+        options.append_mode,
+        options.permissions,
+    ) {
+        Result:Ok(fd) => { return Result:Ok(FileHandle { fd: fd }) },
+        Result:Err(error) => { return Result:Err(error) },
+    }
+}
+
+/// Opens the requested filesystem path according to this API.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+/// - @param `flags`: The input values processed by this operation.
+/// - @param `mode`: The input used by this operation.
+///
+/// # Returns
+/// A `Result<FileHandle, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// Performs the `open read` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// A `Result<FileHandle, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun open_read(path: String)-> Result<FileHandle, String> {
+    return open_with(path, OpenOptions:read_only())
+}
+
+/// Performs the `open write` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// A `Result<FileHandle, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun open_write(path: String)-> Result<FileHandle, String> {
+    return open_with(path, OpenOptions:write_only())
+}
+
+/// Creates the requested resource according to this API.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// A `Result<FileHandle, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun create(path: String)-> Result<FileHandle, String> {
+    return open_with(path, OpenOptions:create())
+}
+
+/// Performs the `append` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// A `Result<FileHandle, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun append(path: String)-> Result<FileHandle, String> {
+    return open_with(path, OpenOptions:append())
+}
+
+/// Performs the `close` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun close(file: FileHandle)-> Result<(), String> {
+    return fs:close(file.fd)
+}
+
+/// Implements the `read raw` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `len`: The requested logical length.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:fs`.
+fun read_raw(file: FileHandle, ptr: *U8, len: USize)-> Result<USize, String> {
+    return fs:read(file.fd, ptr, len)
+}
+
+/// Implements the `write raw` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `ptr`: A raw pointer used by this low-level operation.
+/// - @param `len`: The requested logical length.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+///
+/// # Safety
+/// The returned or consumed raw pointer is only valid while its backing storage and ownership
+/// invariants remain valid.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:fs`.
+fun write_raw(file: FileHandle, ptr: *U8, len: USize)-> Result<USize, String> {
+    return fs:write(file.fd, ptr, len)
+}
+
+/// Reads bytes from the selected input destination into the supplied buffer.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `buffer[]`: The input used by this operation.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun read(file: FileHandle, buffer[]: U8)-> Result<USize, String> {
+    return read_raw(file, buffer.ptr, buffer.len())
+}
+
+/// Reads bytes from the selected input destination into the supplied buffer.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `buffer`: The caller-provided buffer used for input or output.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun read(file: FileHandle, buffer: SliceU8)-> Result<USize, String> {
+    return read_raw(file, buffer.ptr, buffer.len())
+}
+
+/// Writes bytes or text to the selected output destination.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `bytes[]`: The input used by this operation.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun write(file: FileHandle, bytes[]: U8)-> Result<USize, String> {
+    return write_raw(file, bytes.ptr, bytes.len())
+}
+
+/// Writes bytes or text to the selected output destination.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `bytes`: The byte sequence processed by this operation.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun write(file: FileHandle, bytes: SliceU8)-> Result<USize, String> {
+    return write_raw(file, bytes.ptr, bytes.len())
+}
+
+/// Performs the `write string` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `file`: The input used by this operation.
+/// - @param `text`: The text or byte text processed by this operation.
+///
+/// # Returns
+/// A `Result<USize, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun write_string(file: FileHandle, text: String)-> Result<USize, String> {
+    return write(file, text.bytes())
+}
+
+/// Returns true when the target path exists according to the filesystem query.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+pub fun exists(path: String)-> Bool {
+    match open_read(path) {
+        Result:Ok(file) => {
+            close(file)
+            return true
+        },
+        Result:Err(_) => {
+            return false
+        },
+    }
+}
+
+/// Reads every byte until end-of-file into an owning vector.
+///
+/// Capacity starts at one byte and grows geometrically from actual demand. It
+/// therefore has no fixed file-size limit or hidden staging-buffer constant.
+pub fun read_all(file: FileHandle)-> Result<Vec<U8>, String> {
+    var bytes = Vec<U8>:new()
+    var zero: USize = 0
+    var one: USize = 1
+    for _ in 0.. {
+        if bytes.len == bytes.cap {
+            var additional: USize = bytes.cap
+            if additional == zero {
+                additional = one
+            }
+            bytes.reserve(additional)?
+        }
+        var available: USize = bytes.cap - bytes.len
+        var dst = (bytes.ptr as USize + bytes.len) as *U8
+        var count = read_raw(file, dst, available)?
+        if count == zero {
+            return Result:Ok(bytes)
+        }
+        bytes.len += count
+    }
+    return Result:Err(String:from("unreachable read loop exit"))
+}
+
+/// Writes every byte, retrying short successful writes until the complete
+/// buffer has been consumed.
+pub fun write_all(file: FileHandle, bytes[]: U8)-> Result<(), String> {
+    var offset: USize = 0
+    var zero: USize = 0
+    for _ in 0.. {
+        if offset == bytes.len() {
+            return Result:Ok()
+        }
+        var src = (bytes.ptr as USize + offset) as *U8
+        var count = write_raw(file, src, bytes.len() - offset)?
+        if count == zero {
+            return Result:Err(String:from("write returned zero before completion"))
+        }
+        offset += count
+    }
+    return Result:Err(String:from("unreachable write loop exit"))
+}
+
+/// Reads the full resource content into an owned byte vector.
+pub fun read_to_bytes(path: String)-> Result<Vec<U8>, String> {
+    match open_read(path) {
+        Result:Ok(file) => {
+            match read_all(file) {
+                Result:Ok(bytes) => {
+                    match close(file) {
+                        Result:Ok() => { return Result:Ok(bytes) },
+                        Result:Err(error) => { return Result:Err(error) },
+                    }
+                },
+                Result:Err(error) => {
+                    close(file)
+                    return Result:Err(error)
+                },
+            }
+        },
+        Result:Err(error) => { return Result:Err(error) },
+    }
+}
+
+/// Reads the complete resource into an owned String without a second copy.
+pub fun read_to_string(path: String)-> Result<String, String> {
+    var owned = read_to_bytes(path)?
+    var text = String {
+        ptr: owned.ptr,
+        len: owned.len,
+        cap: owned.cap,
+        owned: true,
+    }
+    owned.ptr = 0 as *U8
+    owned.len = 0
+    owned.cap = 0
+    return Result:Ok(text)
+}
+
+/// Creates or truncates a file and writes the complete byte slice.
+pub fun write_bytes_to(path: String, bytes[]: U8)-> Result<(), String> {
+    match create(path) {
+        Result:Ok(file) => {
+            match write_all(file, bytes) {
+                Result:Ok() => { return close(file) },
+                Result:Err(error) => {
+                    close(file)
+                    return Result:Err(error)
+                },
+            }
+        },
+        Result:Err(error) => { return Result:Err(error) },
+    }
+}
+
+/// Appends the complete byte slice to a file, creating it when necessary.
+pub fun append_bytes_to(path: String, bytes[]: U8)-> Result<(), String> {
+    match append(path) {
+        Result:Ok(file) => {
+            match write_all(file, bytes) {
+                Result:Ok() => { return close(file) },
+                Result:Err(error) => {
+                    close(file)
+                    return Result:Err(error)
+                },
+            }
+        },
+        Result:Err(error) => { return Result:Err(error) },
+    }
+}
+
+/// Creates or truncates a file and writes the complete String.
+pub fun write_string_to(path: String, text: String)-> Result<(), String> {
+    return write_bytes_to(path, text.bytes())
+}
+
+/// Appends the complete String to a file.
+pub fun append_string_to(path: String, text: String)-> Result<(), String> {
+    return append_bytes_to(path, text.bytes())
+}
+
+/// Atomically renames `from` to `to`. On POSIX filesystems this replaces the
+/// destination as one namespace operation, so readers observe old-or-new data.
+pub fun rename(from: String, to: String)-> Result<(), String> {
+    return fs:rename_path(from, to)
+}
+
+/// Writes a complete String through a sibling temporary file, then publishes it
+/// with `rename`. A crash may leave only the temporary file; it never exposes a
+/// partially-written destination.
+pub fun write_string_atomic(path: String, text: String)-> Result<(), String> {
+    var temporary = String:concat(path, String:from(".tmp"))?
+    match write_string_to(temporary, text) {
+        Result:Err(error) => { return Result:Err(error) },
+        Result:Ok() => {},
+    }
+    match rename(temporary, path) {
+        Result:Ok() => { return Result:Ok(()) },
+        Result:Err(error) => {
+            remove_file(temporary)
+            return Result:Err(error)
+        },
+    }
+}
+
+/// Performs the `remove file` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun remove_file(path: String)-> Result<(), String> {
+    return fs:remove_file(path)
+}
+
+/// Performs the `mkdir` operation used by `core:fs`.
+///
+/// # Parameters
+/// - @param `path`: A filesystem path.
+///
+/// # Returns
+/// A `Result<(), String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun mkdir(path: String)-> Result<(), String> {
+    return fs:create_dir(path, 493)
+}
+
+/// Classifies a directory entry without exposing target-specific `dirent`
+/// encodings to callers. `Unknown` is explicit so walkers can remain safe on
+/// filesystems that do not report a type.
+pub enum EntryKind {
+    File,
+    Directory,
+    Symlink,
+    Other,
+    Unknown,
+}
+
+/// An owned directory entry returned by `read_dir`.
+pub struct DirEntry {
+    pub name: String,
+    pub kind: EntryKind,
+}
+
+fun entry_kind_from_linux(value: U8)-> EntryKind {
+    // DT_REG, DT_DIR and DT_LNK are Linux ABI values interpreted only in
+    // std:fs's target-backed boundary. Unknown values are never guessed.
+    if value == 8 { return EntryKind:File() }
+    if value == 4 { return EntryKind:Directory() }
+    if value == 10 { return EntryKind:Symlink() }
+    if value == 0 { return EntryKind:Unknown() }
+    return EntryKind:Other()
+}
+
+fun directory_name_copy(bytes: Vec<U8>, start: USize, end: USize)-> Result<String, String> {
+    if start > end or end > bytes.len() {
+        return Result:Err(String:from("invalid directory entry name range"))
+    }
+    var out = String:with_capacity(end - start)?
+    for index in start..end {
+        out.push(bytes.at(index))?
+    }
+    return Result:Ok(out)
+}
+
+fun close_directory_result(fd: I32, entries: Vec<DirEntry>)-> Result<Vec<DirEntry>, String> {
+    match fs:close(fd) {
+        Result:Ok() => { return Result:Ok(entries) },
+        Result:Err(error) => { return Result:Err(error) },
+    }
+}
+
+/// Reads the immediate children of a directory. It does not recurse, does not
+/// follow links and returns owned names, making it safe to use for controlled
+/// higher-level traversal.
+pub fun read_dir(path: String)-> Result<Vec<DirEntry>, String> {
+    var fd = fs:open_directory(path)?
+    var entries = Vec<DirEntry>:new()
+    var buffer = Vec<U8>:new()
+    match buffer.resize(32768, 0) {
+        Result:Err(error) => {
+            fs:close(fd)
+            return Result:Err(error)
+        },
+        Result:Ok() => {},
+    }
+
+    for _ in 0.. {
+        match fs:read_directory(fd, buffer.as_ptr(), buffer.len()) {
+            Result:Err(error) => {
+                fs:close(fd)
+                return Result:Err(error)
+            },
+            Result:Ok(count) => {
+                if count == 0 {
+                    return close_directory_result(fd, entries)
+                }
+                var offset: USize = 0
+                for _ in 0..count + 1 {
+                    if offset == count {
+                        break
+                    }
+                    // linux_dirent64 has a 19-byte fixed prefix before name.
+                    if count - offset < 20 {
+                        fs:close(fd)
+                        return Result:Err(String:from("truncated directory entry"))
+                    }
+                    var record_len = buffer.at(offset + 16) as USize
+                    record_len = record_len | ((buffer.at(offset + 17) as USize) << 8)
+                    if record_len < 20 {
+                        fs:close(fd)
+                        return Result:Err(String:from("invalid directory entry length"))
+                    }
+                    if record_len > (count - offset) {
+                        fs:close(fd)
+                        return Result:Err(String:from("invalid directory entry length"))
+                    }
+                    var name_start = offset + 19
+                    var name_limit = offset + record_len
+                    var name_end = name_start
+                    var terminated = false
+                    for index in name_start..name_limit {
+                        if terminated == false {
+                            if buffer.at(index) == 0 {
+                                terminated = true
+                            } else {
+                                name_end = index + 1
+                            }
+                        }
+                    }
+                    if terminated == false {
+                        fs:close(fd)
+                        return Result:Err(String:from("unterminated directory entry name"))
+                    }
+                    var name = String:empty()
+                    match directory_name_copy(buffer, name_start, name_end) {
+                        Result:Ok(value) => { name = value },
+                        Result:Err(error) => {
+                            fs:close(fd)
+                            return Result:Err(error)
+                        },
+                    }
+                    if not name.equals(String:from(".")) and not name.equals(String:from("..")) {
+                        var kind = entry_kind_from_linux(buffer.at(offset + 18))
+                        match entries.push(DirEntry { name: name, kind: kind }) {
+                            Result:Ok() => {},
+                            Result:Err(error) => {
+                                fs:close(fd)
+                                return Result:Err(error)
+                            },
+                        }
+                    }
+                    offset += record_len
+                }
+            },
+        }
+    }
+}
+
+/// Creates every missing lexical component in `path`. Existing components are
+/// retained; this operation never removes or replaces a path entry.
+pub fun mkdir_all(path: String)-> Result<(), String> {
+    if path.is_empty() {
+        return Result:Err(String:from("mkdir_all requires a path"))
+    }
+    var absolute = path.at(0) == 47
+    var parts = path.split(String:from("/"))?
+    var current = String:empty()
+    if absolute {
+        current = String:from("/")
+    }
+    for index in 0..parts.len() {
+        var part = parts.at(index)
+        if part.is_empty() or part.equals(String:from(".")) {
+            continue
+        }
+        if part.equals(String:from("..")) {
+            return Result:Err(String:from("mkdir_all does not accept parent traversal"))
+        }
+        if current.is_empty() {
+            current = part
+        } else if current.equals(String:from("/")) {
+            current = String:concat(current, part)?
+        } else {
+            current = String:concat(String:concat(current, String:from("/"))?, part)?
+        }
+        if not exists(current) {
+            mkdir(current)?
+        }
+    }
+    return Result:Ok()
+}
+
+/// Removes one empty directory.
+pub fun remove_dir(path: String)-> Result<(), String> {
+    return fs:remove_directory(path)
+}
+
+/// Collects files with an extension below a directory. It recurses only into
+/// entries explicitly reported as directories and never follows symlinks.
+pub fun collect_files(path: String, extension: String)-> Result<Vec<String>, String> {
+    var output = Vec<String>:new()
+    var pending = Vec<String>:new()
+    pending.push(path)?
+    for _ in 0.. {
+        match pending.pop() {
+            Option:None() => { return Result:Ok(output) },
+            Option:Some(directory) => {
+                var children = read_dir(directory)?
+                for index in 0..children.len() {
+                    var child = children.at(index)
+                    var child_path = String:concat(String:concat(directory, String:from("/"))?, child.name)?
+                    match child.kind {
+                        EntryKind:Directory() => { pending.push(child_path)? },
+                        EntryKind:File() => {
+                            var dot = String:from(".")
+                            var expected = String:concat(dot, extension)?
+                            if child.name.ends_with(expected) {
+                                output.push(child_path)?
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+            },
+        }
+    }
+    return Result:Ok(output)
+}
+
+/// Removes a tree without following symlinks. An unknown entry type is rejected
+/// rather than guessed, so cleanup cannot accidentally traverse an opaque link.
+pub fun remove_tree(path: String)-> Result<(), String> {
+    match read_dir(path) {
+        Result:Err(_) => { return remove_file(path) },
+        Result:Ok(children) => {
+            for index in 0..children.len() {
+                var child = children.at(index)
+                var child_path = String:concat(String:concat(path, String:from("/"))?, child.name)?
+                match child.kind {
+                    EntryKind:Directory() => { remove_tree(child_path)? },
+                    EntryKind:File() => { remove_file(child_path)? },
+                    EntryKind:Symlink() => { remove_file(child_path)? },
+                    EntryKind:Other() => { remove_file(child_path)? },
+                    EntryKind:Unknown() => {
+                        return Result:Err(String:from("refusing to recursively remove unknown directory entry type"))
+                    },
+                }
+            }
+            return remove_dir(path)
+        },
+    }
+}

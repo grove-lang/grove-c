@@ -1,0 +1,6 @@
+// `root:` stays anchored to this entry source directory for the whole graph.
+use root:lib:bridge
+
+fun main()-> I32 {
+    return bridge:value()
+}

@@ -1,0 +1,10 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+load File.join(__dir__, '..', 'lib', 'common')
+load File.join(__dir__, '..', 'lib', 'lsp-contract')
+
+build_dir = GroveCI.parse_build_dir!(ARGV)
+grove = GroveCI.require_grove_binary!(build_dir)
+GroveLspContract.assert_completion_flow!(grove, environment: { 'GROVE_HOME' => GroveCI::ROOT.to_s })
+puts 'ci/lsp/completion-flow: ok'

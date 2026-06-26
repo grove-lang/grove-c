@@ -1,0 +1,195 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:types
+//
+// # Fundamental types
+//
+// Defines core aliases, numeric unions, the `Pointer` formatting signature, and convenience methods
+// attached to the language-owned `Bool` type.
+//
+// # Scope and invariants
+//
+// Aliases classify existing language types; they do not allocate, wrap, or alter the runtime
+// representation of their members.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string.String
+use core:option.Option
+
+/// An alias for a Unicode scalar-value-sized integer representation used by Grove.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Char = U32
+
+/// An alias for an unsigned 8-bit byte.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Byte = U8
+
+/// An alias for a borrowed sequence of bytes.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Bytes = []U8
+
+/* Pointer is a normal type signature used by fmt; it is not a compiler-owned formatting category. */
+/// A formatting-oriented alias for a typed raw pointer.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Pointer<T> = *T
+
+/// The union of Grove signed integer types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type SignedInteger =
+I8 | I16 | I32 | I64 | I128
+
+/// The union of Grove unsigned integer types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type UnsignedInteger =
+U8 | U16 | U32 | U64 | U128 | USize
+
+/// The union of signed numeric types, including floating-point types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Signed =
+SignedInteger |
+F8 | F16 | F32 | F64 | F128
+
+/// The union of unsigned numeric types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Unsigned =
+UnsignedInteger
+
+/// The union of all Grove integer types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Integer =
+SignedInteger | UnsignedInteger
+
+/// The union of Grove floating-point types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Float =
+F8 | F16 | F32 | F64 | F128
+
+/// The union of integer and floating-point numeric types.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Number =
+Integer | Float
+
+/// The union of Grove text-like representations.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Text =
+String | Char | []U8
+
+/// The union of core literal-compatible value categories.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Literal =
+Number | Text | Bool
+
+/* The compiler owns Bool's representation; this empty declaration is its
+* language-level method home, just like inherent methods on user structs. */
+/// Defines the `Bool` data type used by `core:types`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Bool {
+    /// Returns the logical negation of this boolean value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun not(self)-> Bool {
+        return not self
+    }
+
+    /// Combines this value with a subsequent value according to the type’s logical semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun and(self, rhs: Bool)-> Bool {
+        return self and rhs
+    }
+
+    /// Returns this value when available, otherwise returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun or(self, rhs: Bool)-> Bool {
+        return self or rhs
+    }
+
+    /// Combines two values with exclusive-or semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun xor(self, rhs: Bool)-> Bool {
+        return self != rhs
+    }
+
+    /// Performs the `then some<T>` operation used by `core:types`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun then_some<T>(self, value: T)-> Option<T> {
+        if self {
+            return Option:Some(value)
+        }
+        return Option:None()
+    }
+}

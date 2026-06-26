@@ -1,0 +1,13 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Configure and compile the CI Ninja build. The output remains independent from
+# the Make cache so CMake generator metadata cannot cross-contaminate jobs.
+
+load File.join(__dir__, '..', 'lib', 'common')
+
+abort "Usage: #{File.basename($PROGRAM_NAME)}" unless ARGV.empty?
+GroveCI.run!([
+  GroveCI::ROOT.join('build-scripts', 'ninja').to_s,
+  '--build-dir', 'build/ci/ninja', '--release'
+])

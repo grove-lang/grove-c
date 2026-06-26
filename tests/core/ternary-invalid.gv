@@ -1,0 +1,4 @@
+fun main()-> I32 {
+    var x = 1 ? 2 : 3
+    return x
+}

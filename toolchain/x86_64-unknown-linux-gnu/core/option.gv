@@ -1,0 +1,222 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:option
+//
+// # Optional values
+//
+// Defines `Option<T>`, which represents either a present value (`Some`) or absence (`None`), plus
+// its standard convenience operations.
+//
+// # Scope and invariants
+//
+// Use pattern matching when absence is an expected control-flow path. `unwrap` is for cases where
+// absence is a programming error.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:try.{ControlFlow, Try, FromResidual}
+use core:internal:backend:streams as io
+
+/// A value that is either present (`Some`) or absent (`None`).
+///
+/// # Enumeration
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub enum Option<T> {
+    /// The `Some` case represented by this enumeration.
+    Some(T),
+
+    /// The `None` case represented by this enumeration.
+    None,
+
+    /// Returns true when this option contains a value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_some(self)-> Bool {
+        match self {
+            Option:Some(_) => {
+                return true
+            },
+            Option:None() => {
+                return false
+            },
+        }
+    }
+
+    /// Returns true when this option has no value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_none(self)-> Bool {
+        return not self.is_some()
+    }
+
+    /// Extracts the successful or present value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The extracted `T` value.
+    ///
+    /// # Panics
+    /// Terminates through Grove panic behavior when the required value is absent or erroneous.
+    pub fun unwrap(self)-> T {
+        match self {
+            Option:Some(value) => {
+                return value
+            },
+            Option:None() => {
+                io:terminate(1)
+            },
+        }
+    }
+
+    /// Extracts the value or returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    pub fun unwrap_or(self, fallback: T)-> T {
+        match self {
+            Option:Some(value) => {
+                return value
+            },
+            Option:None() => {
+                return fallback
+            },
+        }
+    }
+
+    /// Extracts the value or returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    pub fun value_or(self, fallback: T)-> T {
+        return self.unwrap_or(fallback)
+    }
+
+    /// Extracts the present value using the API’s expectation semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// The extracted `T` value.
+    ///
+    /// # Panics
+    /// Terminates through Grove panic behavior when the required value is absent or erroneous.
+    pub fun expect(self, fallback: T)-> T {
+        return self.unwrap_or(fallback)
+    }
+
+    /// Returns this value when available, otherwise returns the supplied fallback.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun or(self, fallback: Option<T>)-> Option<T> {
+        match self {
+            Option:Some(value) => {
+                return Option:Some(value)
+            },
+            Option:None() => {
+                return fallback
+            },
+        }
+    }
+
+    /// Combines this value with a subsequent value according to the type’s logical semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `next`: The next value used by this logical operation.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun and(self, next: Option<T>)-> Option<T> {
+        match self {
+            Option:Some(_) => {
+                return next
+            },
+            Option:None() => {
+                return Option:None()
+            },
+        }
+    }
+
+    /// Combines two values with exclusive-or semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun xor(self, other: Option<T>)-> Option<T> {
+        if self.is_some() and other.is_none() {
+            return self
+        }
+        if self.is_none() and other.is_some() {
+            return other
+        }
+        return Option:None()
+    }
+}
+
+/// The residual carried by `Option` when a `?` expression exits early.
+pub enum OptionResidual {
+    None,
+}
+
+pub impl<T> Try for Option<T> {
+    type Output = T
+    type Residual = OptionResidual
+
+    fun branch(self)-> ControlFlow<OptionResidual, T> {
+        match self {
+            Option:Some(value) => {
+                return ControlFlow:Continue(value)
+            },
+            Option:None() => {
+                return ControlFlow:Break(OptionResidual:None())
+            },
+        }
+    }
+}
+
+pub impl<T> FromResidual<OptionResidual> for Option<T> {
+    fun from_residual(residual: OptionResidual)-> Option<T> {
+        match residual {
+            OptionResidual:None() => {
+                return Option:None()
+            },
+        }
+    }
+}

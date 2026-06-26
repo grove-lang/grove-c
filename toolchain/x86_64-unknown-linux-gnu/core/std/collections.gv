@@ -1,0 +1,256 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:collections
+//
+// Hash-based collections used by compiler symbol tables and caches.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:option.Option
+use core:result.Result
+use core:string.String
+use core:vec.Vec
+use std:types
+
+/// A deterministic byte hash for StringMap. It uses FNV-1a with the constants
+/// specified for a 64-bit word; it is stable across Grove target profiles that expose U64.
+pub fun hash_string(value: String)-> USize {
+    var state: USize = 14695981039346656037
+    var prime: USize = 1099511628211
+    for i in 0..value.len {
+        state = (state ^ (value.ptr[i] as USize)) * prime
+    }
+    return state
+}
+pub struct StringMapEntry<V> {
+    key: String,
+    value: V,
+    hash: USize,
+}
+
+fun map_capacity(minimum: USize)-> Result<USize, String> {
+    var one: USize = 1
+    var two: USize = 2
+    var capacity: USize = one
+    for _ in 0..(types:size_of<USize>() * 8) {
+        if capacity < minimum {
+            var next: USize = capacity * two
+            if next < capacity {
+                return Result:Err(String:from("StringMap capacity overflow"))
+            }
+            capacity = next
+        }
+    }
+    if capacity < minimum {
+        return Result:Err(String:from("StringMap capacity overflow"))
+    }
+    return Result:Ok(capacity)
+}
+
+pub struct StringMapSlot {
+    index: USize,
+    found: Bool,
+}
+
+/// Open-addressed map with String keys and generic values. It is intentionally
+/// String-keyed: compiler identifier tables need byte-string keys, while a
+/// generic hash trait would force a public hashing policy onto unrelated types.
+pub struct StringMap<V> {
+    slots: Vec<Option<StringMapEntry<V>>>,
+    len: USize,
+
+    pub fun new()-> StringMap<V> {
+        return StringMap<V> { slots: Vec<Option<StringMapEntry<V> > >:new(), len: 0 }
+    }
+
+    pub fun with_capacity(minimum: USize)-> Result<StringMap<V>, String> {
+        var capacity = map_capacity(minimum)?
+        var slots = Vec<Option<StringMapEntry<V> > >:new()
+        slots.resize(capacity, Option:None())?
+        return Result:Ok(StringMap<V> { slots: slots, len: 0 })
+    }
+
+    pub fun len(self)-> USize {
+        return self.len
+    }
+
+    pub fun is_empty(self)-> Bool {
+        return self.len == 0
+    }
+
+    pub fun capacity(self)-> USize {
+        return self.slots.len()
+    }
+
+    pub fun clear(&self)-> () {
+        self.slots.fill(Option:None())
+        self.len = 0
+    }
+
+    fun locate(self, key: String, hash: USize)-> Result<StringMapSlot, String> {
+        if self.slots.len() == 0 {
+            return Result:Err(String:from("StringMap has no slots"))
+        }
+        var index: USize = hash % self.slots.len()
+        var one: USize = 1
+        for _ in 0..self.slots.len() {
+            match self.slots.at(index) {
+                Option:None() => {
+                    return Result:Ok(StringMapSlot { index: index, found: false })
+                },
+                Option:Some(entry) => {
+                    if entry.hash == hash and entry.key.equals(key) {
+                        return Result:Ok(StringMapSlot { index: index, found: true })
+                    }
+                },
+            }
+            index += one
+            if index == self.slots.len() {
+                index = 0
+            }
+        }
+        return Result:Err(String:from("StringMap table is full"))
+    }
+
+    fun insert_known_capacity(&self, entry: StringMapEntry<V>)-> Result<(), String> {
+        var slot = self.locate(entry.key, entry.hash)?
+        self.slots.set(slot.index, Option:Some(entry))?
+        if not slot.found {
+            self.len += 1
+        }
+        return Result:Ok()
+    }
+
+    fun rehash(&self, minimum: USize)-> Result<(), String> {
+        var capacity = map_capacity(minimum)?
+        var old = self.slots
+        var slots = Vec<Option<StringMapEntry<V> > >:new()
+        slots.resize(capacity, Option:None())?
+        self.slots = slots
+        self.len = 0
+        for i in 0..old.len() {
+            match old.at(i) {
+                Option:Some(entry) => {
+                    self.insert_known_capacity(entry)?
+                },
+                Option:None() => {},
+            }
+        }
+        return Result:Ok()
+    }
+
+    fun ensure_space(&self)-> Result<(), String> {
+        var one: USize = 1
+        if self.slots.len() == 0 {
+            return self.rehash(one)
+        }
+        var next_len: USize = self.len + one
+        var quarter: USize = self.slots.len() / 4
+        if next_len > self.slots.len() - quarter {
+            return self.rehash(self.slots.len() * 2)
+        }
+        return Result:Ok()
+    }
+
+    /// Inserts or replaces a value. The key is copied so the map never borrows
+    /// storage from a lexer buffer or temporary token.
+    pub fun insert(&self, key: String, value: V)-> Result<Option<V>, String> {
+        self.ensure_space()?
+        var hash = hash_string(key)
+        var slot = self.locate(key, hash)?
+        var previous: Option<V> = Option:None()
+        if slot.found {
+            match self.slots.at(slot.index) {
+                Option:Some(old) => { previous = Option:Some(old.value) },
+                Option:None() => {},
+            }
+        }
+        var owned_key = key.copy()?
+        var entry = StringMapEntry<V> { key: owned_key, value: value, hash: hash }
+        self.slots.set(slot.index, Option:Some(entry))?
+        if not slot.found {
+            self.len += 1
+        }
+        return Result:Ok(previous)
+    }
+
+    pub fun get(self, key: String)-> Option<V> {
+        if self.slots.len() == 0 {
+            return Option:None()
+        }
+        var hash = hash_string(key)
+        match self.locate(key, hash) {
+            Result:Ok(slot) => {
+                if not slot.found {
+                    return Option:None()
+                }
+                match self.slots.at(slot.index) {
+                    Option:Some(entry) => { return Option:Some(entry.value) },
+                    Option:None() => { return Option:None() },
+                }
+            },
+            Result:Err(_) => { return Option:None() },
+        }
+    }
+
+    pub fun contains(self, key: String)-> Bool {
+        match self.get(key) {
+            Option:Some(_) => { return true },
+            Option:None() => { return false },
+        }
+    }
+
+    /// Returns an owned snapshot of the keys currently stored in the map.
+    /// Iteration order is the map's deterministic probe-table order; callers
+    /// that need a semantic order should sort the returned vector themselves.
+    pub fun keys(self)-> Result<Vec<String>, String> {
+        var result = Vec<String>:new()
+        for index in 0..self.slots.len() {
+            match self.slots.at(index) {
+                Option:Some(entry) => {
+                    var key = entry.key.copy()?
+                    result.push(key)?
+                },
+                Option:None() => {},
+            }
+        }
+        return Result:Ok(result)
+    }
+
+    /// Returns an owned snapshot of the values currently stored in the map.
+    /// Like keys(), this is intentionally a snapshot rather than a borrowed
+    /// iterator so a caller may mutate the map after collection safely.
+    pub fun values(self)-> Result<Vec<V>, String> {
+        var result = Vec<V>:new()
+        for index in 0..self.slots.len() {
+            match self.slots.at(index) {
+                Option:Some(entry) => {
+                    result.push(entry.value)?
+                },
+                Option:None() => {},
+            }
+        }
+        return Result:Ok(result)
+    }
+
+    /// Removes a value and rebuilds the probe table so a removed entry cannot
+    /// break lookup chains. This is explicit and fallible because rehashing may
+    /// allocate.
+    pub fun remove(&self, key: String)-> Result<Option<V>, String> {
+        if self.slots.len() == 0 {
+            return Result:Ok(Option:None())
+        }
+        var hash = hash_string(key)
+        var slot = self.locate(key, hash)?
+        if not slot.found {
+            return Result:Ok(Option:None())
+        }
+        var previous: Option<V> = Option:None()
+        match self.slots.at(slot.index) {
+            Option:Some(entry) => { previous = Option:Some(entry.value) },
+            Option:None() => {},
+        }
+        self.slots.set(slot.index, Option:None())?
+        self.len -= 1
+        self.rehash(self.slots.len())?
+        return Result:Ok(previous)
+    }
+}

@@ -1,0 +1,6 @@
+// This nested module must still resolve from the main source root.
+use root:shared:value
+
+pub fun value()-> I32 {
+    return value:answer()
+}

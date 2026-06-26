@@ -1,0 +1,74 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'pathname'
+load File.join(__dir__, '..', 'lib', 'common')
+
+root = GroveCI::ROOT
+core = root.join('toolchain', 'x86_64-unknown-linux-gnu', 'core')
+
+abort 'ci/verify/public-api-boundary: missing toolchain core' unless core.directory?
+
+FORBIDDEN = {
+  'raw syscall import' => /use\s+core:internal:syscall\b/,
+  'raw Linux ABI import' => /use\s+core:internal:linux\b/,
+  'raw libc ABI import' => /use\s+core:posix:c:libc\b/,
+  'direct syscall namespace' => /\bsyscall:/,
+  'direct Linux ABI namespace' => /\blinux:/,
+  'direct libc namespace' => /\blibc:/,
+  'raw syscall or memory intrinsic declaration' => /@\[intrinsic\(\"grove\.(?:syscall|mem\.)/,
+  'foreign ABI declaration' => /\bextern\s*\{/
+}.freeze
+
+REQUIRED_BACKENDS = %w[
+  README.md
+  streams.gv
+  filesystem.gv
+  virtual_memory.gv
+  allocator.gv
+  clock.gv
+  entropy.gv
+  scheduler.gv
+  posix_host.gv
+].freeze
+
+def public_module?(core, path)
+  relative = path.relative_path_from(core).each_filename.map(&:to_s)
+  !%w[internal builtins posix].include?(relative.first) && relative.first != 'builtins.gv'
+end
+
+errors = []
+core.glob('**/*.gv').sort.each do |path|
+  next unless public_module?(core, path)
+  source = path.read(encoding: 'UTF-8', invalid: :replace, undef: :replace)
+  code = source.lines.reject { |line| line.lstrip.start_with?('//') }.join
+  FORBIDDEN.each do |rule, pattern|
+    errors << "#{path.relative_path_from(root)}: #{rule}" if code.match?(pattern)
+  end
+end
+
+backend = core.join('internal', 'backend')
+REQUIRED_BACKENDS.each do |name|
+  errors << "toolchain/x86_64-unknown-linux-gnu/core/internal/backend/#{name}: required backend component is missing" unless backend.join(name).file?
+end
+
+# Backend imports are source-selected by module name. Verify every import resolves
+# to an actual target component so a rename cannot silently pass structural checks.
+core.glob('**/*.gv').sort.each do |path|
+  source = path.read(encoding: 'UTF-8', invalid: :replace)
+  source.scan(/use\s+core:internal:backend:([A-Za-z_][A-Za-z0-9_]*)\b/) do |match|
+    name = match.first
+    component = backend.join("#{name}.gv")
+    unless component.file?
+      errors << "#{path.relative_path_from(root)}: backend import #{name} has no target implementation"
+    end
+  end
+end
+
+unless errors.empty?
+  warn 'ci/verify/public-api-boundary: public library ABI boundary failed:'
+  warn errors.join("\n")
+  exit 1
+end
+
+puts 'ci/verify/public-api-boundary: ok'

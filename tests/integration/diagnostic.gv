@@ -1,0 +1,9 @@
+use std:diagnostic.{Diagnostic, Diagnostics, Span}
+fun main()-> I32 {
+    var bag = Diagnostics:new()
+    var diagnostic = Diagnostic:error(str("expected expression"))
+    diagnostic.with_primary(Span:new(str("main.gv"), 0, 1))
+    bag.push(diagnostic).unwrap()
+    if not bag.has_errors() { return 1 }
+    return 0
+}

@@ -1,0 +1,179 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'pathname'
+require 'find'
+load File.join(__dir__, '..', 'lib', 'common')
+
+root = GroveCI::ROOT
+
+errors = []
+def require_path(errors, root, relative, type = :file)
+  path = root.join(relative)
+  ok = type == :directory ? path.directory? : path.file?
+  errors << "missing #{type}: #{relative}" unless ok
+end
+
+%w[
+  README.md BUILDING.md CHANGELOG.md ROADMAP.md CONTRIBUTING.md CODE_OF_CONDUCT.md
+  SUPPORT.md REPOSITORY.md SECURITY.md VENDOR.md LICENSE NOTICE
+  CMakeLists.txt cmake/GroveOptions.cmake cmake/GroveVendorLLVM.cmake cmake/GroveRuntime.cmake
+  docs/README.md docs/architecture.md docs/compatibility.md docs/releasing.md
+].each { |relative| require_path(errors, root, relative) }
+
+%w[gvc grove fmt server toolchain targets build-scripts ci tests examples extensions/vscode-grove].each do |component|
+  require_path(errors, root, "#{component}/README.md")
+end
+
+%w[BUILD.md LAYOUT.md VENDOR-REUSE.md].each do |unexpected|
+  errors << "unsupported repository document present: #{unexpected}" if root.join(unexpected).exist?
+end
+
+allowed_readmes = %w[
+  README.md docs/README.md
+  gvc/README.md grove/README.md fmt/README.md server/README.md server/tests/README.md
+  toolchain/README.md toolchain/x86_64-unknown-linux-gnu/core/internal/backend/README.md
+  targets/README.md build-scripts/README.md ci/README.md
+  tests/README.md examples/README.md extensions/vscode-grove/README.md
+].to_h { |name| [name, true] }
+root.find do |path|
+  next unless path.file? && path.basename.to_s == 'README.md'
+  relative = path.relative_path_from(root).to_s
+  errors << "README belongs in component or documentation boundary, not #{relative}" unless allowed_readmes[relative]
+end
+
+# A function result annotation belongs after the parameter list. This scan is
+# structural enough to tolerate nested parameter types while keeping the public
+# grammar unambiguous across source, tests, examples, and documentation.
+def colon_function_return?(text)
+  scan = 0
+  while (match = /\bfun\b/.match(text, scan))
+    open = text.index('(', match.end(0))
+    break unless open
+    between = text[match.end(0)...open]
+    if between.include?("
+") || between.include?('{') || between.include?(';')
+      scan = match.end(0)
+      next
+    end
+    depth = 0
+    close = nil
+    cursor = open
+    while cursor < text.length
+      char = text[cursor]
+      depth += 1 if char == '('
+      if char == ')'
+        depth -= 1
+        if depth.zero?
+          close = cursor
+          break
+        end
+      end
+      cursor += 1
+    end
+    unless close
+      scan = match.end(0)
+      next
+    end
+    cursor = close + 1
+    cursor += 1 while cursor < text.length && text[cursor] =~ /[ 	
+]/
+    return true if cursor < text.length && text[cursor] == ':'
+    scan = close + 1
+  end
+  false
+end
+
+syntax_roots = %w[toolchain tests examples docs ci]
+syntax_roots.each do |relative|
+  directory = root.join(relative)
+  next unless directory.directory?
+  directory.find do |path|
+    next unless path.file? && %w[.gv .md .rb].include?(path.extname)
+    text = path.read(encoding: 'UTF-8', invalid: :replace, undef: :replace)
+    errors << "function return uses ':' in #{path.relative_path_from(root)}" if colon_function_return?(text)
+  end
+end
+
+# Generated documentation banners obscure ownership and make code harder to
+# scan. Architecture belongs in docs/ and comments should explain local facts.
+root.find do |path|
+  next unless path.file?
+  next if path.each_filename.any? { |part| %w[vendor build node_modules dist].include?(part.to_s) }
+  begin
+    text = path.read(encoding: 'UTF-8', invalid: :replace, undef: :replace)
+  rescue Errno::EACCES
+    next
+  end
+  next if path.expand_path == Pathname.new(__FILE__).expand_path
+  errors << "generated source-note marker in #{path.relative_path_from(root)}" if text.include?('GROVE-SOURCE-NOTE') || text.include?('GROVE-FUNCTION:')
+end
+
+# Public configuration exposes only one runtime-root setting and one explicit
+# manifest setting. No alternate setting or source path remains.
+forbidden = {
+  'gvc/src/cli/options.c' => [/legacy_tokens/, /legacy_ast/, /--core was removed/, /deprecated; use/],
+  'extensions/vscode-grove/package.json' => [/grove\.server\.sdkPath/],
+  'extensions/vscode-grove/src/lsp/runtime-config.js' => [/legacySdkPath/, /core-directory/, /toolchain-directory/],
+  'toolchain/x86_64-unknown-linux-gnu/core/std/fs.gv' => [/OpenFlags/, /pub fun open\(path: String, flags:/],
+  'toolchain/x86_64-unknown-linux-gnu/core/std/task.gv' => [/Compatibility spellings/, /pub fun msleep\(/, /pub fun usleep\(/, /pub fun nsleep\(/]
+}
+forbidden.each do |relative, patterns|
+  path = root.join(relative)
+  next unless path.file?
+  text = path.read(encoding: 'UTF-8', invalid: :replace, undef: :replace)
+  patterns.each do |pattern|
+    errors << "unsupported compatibility surface #{pattern.inspect} in #{relative}" if text.match?(pattern)
+  end
+end
+
+# Compiler directives declare target classes in the shared registry. Parsing
+# a grouped attribute must not need a directive-name branch, and generic call
+# specialization must retain semantic declaration identity rather than compare
+# display names. These are source contracts because both paths are exercised
+# through the vendored LLVM build in ci/smoke/compiler.
+directive_header = root.join('gvc/include/grove/analysis/directives.h').read
+registry_source = root.join('gvc/src/analysis_directives.c').read
+annotation_check = root.join('gvc/src/sema/check_decl.c').read
+backend_specialization = root.join('gvc/src/backend/llvm/emit_decl.c').read
+errors << 'compiler directive registry has no target-class contract' unless directive_header.include?('GroveDirectiveTarget')
+errors << 'warn is not registered for every lexical/declaration target' unless registry_source.include?('.targets = GROVE_DIRECTIVE_TARGET_ANY')
+errors << 'semantic annotation validation bypasses directive target registry' unless annotation_check.include?('grove_sema_directive_accepts_target')
+errors << 'generic call specialization still falls back to declaration-name text' if backend_specialization.include?('grove_str_eq(call->call_actual->name, fn->name)')
+errors << 'generic call specialization is missing declaration identity' unless backend_specialization.include?('call->call_actual->decl == fn')
+
+# Beam has an independent public repository. The compiler source tree must not
+# accumulate a duplicate package manager, manifest or package CI surface.
+%w[beam docs/beam.md ci/smoke/beam].each do |relative|
+  errors << "external Beam path must not exist: #{relative}" if root.join(relative).exist?
+end
+
+# A public release needs a consistent metadata and archive contract. The heavier
+# executable check lives in scripts/release-check; this keeps CI failures local.
+%w[scripts/release-check scripts/source-archive .github/CODEOWNERS .github/workflows/release.yml].each do |relative|
+  errors << "missing release contract path: #{relative}" unless root.join(relative).file?
+end
+
+# Documentation links must remain local and resolvable. Check both root-facing
+# GitHub documents and the documentation tree so a release landing page cannot
+# drift away from the files it advertises.
+documents = root.glob('*.md') + root.join('docs').glob('**/*.md')
+documents.each do |path|
+  text = path.read(encoding: 'UTF-8', invalid: :replace, undef: :replace)
+  text.scan(/\[[^\]]+\]\(([^)]+)\)/).flatten.each do |target|
+    next if target.start_with?('http:', 'https:', '#', 'mailto:')
+    target = target.split('#', 2).first
+    next if target.empty?
+    resolved = path.dirname.join(target).cleanpath
+    errors << "broken documentation link #{target} in #{path.relative_path_from(root)}" unless resolved.exist?
+  end
+end
+
+unless errors.empty?
+  warn "ci/verify/repository-contract:
+#{errors.join("
+")}" 
+  exit 1
+end
+
+puts 'ci/verify/repository-contract: ok'

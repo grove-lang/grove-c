@@ -1,0 +1,18 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Configure and compile Grove with CMake's Ninja generator.
+#
+# The default directory is build/ninja rather than build. That separation means
+# a normal ./bootstrap build and this Ninja build cannot accidentally share a
+# CMake cache. Use --build-dir to choose another explicit output directory.
+# This script only configures and builds; installation remains ./install.
+
+load File.join(__dir__, 'common')
+
+GroveBuild.run_build_program!(
+  program: 'build-scripts/ninja',
+  generator: 'Ninja',
+  generator_command: 'ninja',
+  default_build_dir: 'build/ninja'
+)

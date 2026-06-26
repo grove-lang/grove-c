@@ -1,0 +1,26 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:clock
+//
+// Target clock backend. Owns clock_gettime ABI and maps its stack layout to a
+// compact timestamp record consumed by std:time and entropy code.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:internal:syscall
+use core:internal:linux
+
+pub struct Timestamp {
+    pub seconds: I64,
+    pub nanoseconds: I64,
+}
+
+pub fun read_clock(clock: I32)-> Result<Timestamp, String> {
+    var sys = linux:Sysno:get()
+    var value = Timestamp { seconds: 0, nanoseconds: 0 }
+    var rc = syscall:syscall2(sys.clock_gettime, clock as I64, &value as I64)
+    if rc < 0 {
+        return Result:Err(String:from("clock_gettime failed"))
+    }
+    return Result:Ok(value)
+}

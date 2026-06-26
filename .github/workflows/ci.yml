@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+# Each job maps to one directory under ci/. Keeping the checks separate makes a
+# failure actionable: a broken CMake generator, installed runtime, LSP protocol
+# or extension package is not hidden behind one aggregate command.
+jobs:
+  contracts:
+    name: Repository contracts
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit source-build dependencies without modifying the runner
+        run: ./dependencies.sh --check
+      - name: Verify source tree, vendored LLVM, release metadata, and repository contracts
+        run: |
+          ./ci/verify/tree-layout
+          ./ci/verify/vendored-llvm
+          ./ci/verify/repository-contract
+          ./scripts/release-check
+
+  make:
+    name: Make build and installed runtime
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build with Unix Makefiles
+        run: ./ci/build/make
+      - name: Exercise compiler, target-warning, LSP and installation contracts
+        run: |
+          ./ci/smoke/compiler --build-dir build/ci/make
+          ./ci/smoke/no-target-warning --build-dir build/ci/make
+          ./ci/lsp/stdio --build-dir build/ci/make
+          ./ci/lsp/completion-flow --build-dir build/ci/make
+          ./ci/install/prefix --build-dir build/ci/make
+          ./ci/install/fhs-layout --build-dir build/ci/make
+
+  ninja:
+    name: Ninja build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build with Ninja
+        run: ./ci/build/ninja
+      - name: Exercise compiler, target-warning and LSP contracts
+        run: |
+          ./ci/smoke/compiler --build-dir build/ci/ninja
+          ./ci/smoke/no-target-warning --build-dir build/ci/ninja
+          ./ci/lsp/stdio --build-dir build/ci/ninja
+          ./ci/lsp/completion-flow --build-dir build/ci/ninja
+
+  vscode:
+    name: VS Code extension package
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate runtime configuration and package VS Code extension
+        run: ./ci/extension/vscode

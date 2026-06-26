@@ -1,0 +1,7 @@
+fun main() {
+    var total = 0
+    for index in range(8) {
+        total += index
+    }
+    println("sum={}", total)
+}

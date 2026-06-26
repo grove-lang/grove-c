@@ -1,0 +1,5 @@
+fun main() {
+    var values = vec(100, 200, 300)
+    values.push(400).unwrap()
+    println("len={} first={} last={}", values.len(), values.at(0), values.at(3))
+}

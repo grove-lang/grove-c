@@ -1,0 +1,1035 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:date
+//
+// # Calendar dates
+//
+// Provides UTC-oriented civil date values, parsing, formatting, arithmetic, and validation.
+//
+// # Scope and invariants
+//
+// Calendar operations use explicit date components. Local time-zone conversion is deliberately
+// outside this module because it requires a time-zone database.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string
+use core:result
+use core:fmt
+use std:time
+
+/// Defines the `Date` data type used by `core:date`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Date {
+    pub year: I32,
+    pub month: U32,
+    pub day: U32,
+    pub weekday: U32,
+    pub yearday: U32,
+
+    /// Performs the `is valid` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `year`: The input used by this operation.
+    /// - @param `month`: The input used by this operation.
+    /// - @param `day`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_valid(year: I32, month: U32, day: U32)-> Bool {
+        if month < 1 or month > 12 {
+            return false
+        }
+        if day < 1 {
+            return false
+        }
+        return day <= days_in_month(year, month)
+    }
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Parameters
+    /// - @param `year`: The input used by this operation.
+    /// - @param `month`: The input used by this operation.
+    /// - @param `day`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<Date, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun new(year: I32, month: U32, day: U32)-> Result<Date, String> {
+        if not Date:is_valid(year, month, day) {
+            return Result:Err(String:from("invalid date"))
+        }
+        var unix = DateTime:from_ymd_hms(year, month, day, 0, 0, 0).unwrap()
+        return Result:Ok(Date {
+            year: year,
+            month: month,
+            day: day,
+            weekday: unix.weekday,
+            yearday: day_of_year(year, month, day),
+        })
+    }
+
+    /// Performs the `year` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    pub fun year(self)-> I32 {
+        return self.year
+    }
+
+    /// Performs the `month` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun month(self)-> U32 {
+        return self.month
+    }
+
+    /// Performs the `day` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun day(self)-> U32 {
+        return self.day
+    }
+
+    /// Performs the `weekday` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun weekday(self)-> U32 {
+        return self.weekday
+    }
+
+    /// Performs the `yearday` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun yearday(self)-> U32 {
+        return self.yearday
+    }
+
+    /// Performs the `month name` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun month_name(self)-> String {
+        return month_name(self.month)
+    }
+
+    /// Performs the `weekday name` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun weekday_name(self)-> String {
+        return weekday_name(self.weekday)
+    }
+
+    /// Performs the `iso` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun iso(self)-> String {
+        var s = year4(self.year) + String:from("-")
+        s = s + two(self.month)
+        s = s + String:from("-")
+        s = s + two(self.day)
+        return s
+    }
+}
+
+/// Defines the `ClockTime` data type used by `core:date`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct ClockTime {
+    pub hour: U32,
+    pub minute: U32,
+    pub second: U32,
+    pub nanosecond: U32,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Parameters
+    /// - @param `hour`: The input used by this operation.
+    /// - @param `minute`: The input used by this operation.
+    /// - @param `second`: The input used by this operation.
+    /// - @param `nanosecond`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<ClockTime, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun new(hour: U32, minute: U32, second: U32, nanosecond: U32)-> Result<ClockTime, String> {
+        if hour > 23 {
+            return Result:Err(String:from("invalid hour"))
+        }
+        if minute > 59 {
+            return Result:Err(String:from("invalid minute"))
+        }
+        if second > 60 {
+            return Result:Err(String:from("invalid second"))
+        }
+        if nanosecond >= 1000000000 {
+            return Result:Err(String:from("invalid nanosecond"))
+        }
+        return Result:Ok(ClockTime { hour: hour, minute: minute, second: second, nanosecond: nanosecond })
+    }
+
+    /// Performs the `hour` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun hour(self)-> U32 {
+        return self.hour
+    }
+
+    /// Performs the `minute` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun minute(self)-> U32 {
+        return self.minute
+    }
+
+    /// Performs the `second` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun second(self)-> U32 {
+        return self.second
+    }
+
+    /// Performs the `nanosecond` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun nanosecond(self)-> U32 {
+        return self.nanosecond
+    }
+
+    /// Performs the `iso` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun iso(self)-> String {
+        var s = two(self.hour) + String:from(":")
+        s = s + two(self.minute)
+        s = s + String:from(":")
+        s = s + two(self.second)
+        return s
+    }
+}
+
+/// Defines the `DateTime` data type used by `core:date`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct DateTime {
+    pub year: I32,
+    pub month: U32,
+    pub day: U32,
+    pub hour: U32,
+    pub minute: U32,
+    pub second: U32,
+    pub nanosecond: U32,
+    pub weekday: U32,
+    pub yearday: U32,
+    pub unix_seconds: I64,
+
+    /// Performs the `from unix` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `seconds`: A whole-second component or count.
+    /// - @param `nanosecond`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `DateTime` value produced by this operation.
+    pub fun from_unix(seconds: I64, nanosecond: U32)-> DateTime {
+        var days = floor_div(seconds, 86400)
+        var rem = seconds - days * 86400
+        var civil = civil_from_days(days)
+        var hour = rem / 3600
+        rem = rem - hour * 3600
+        var minute = rem / 60
+        var second = rem - minute * 60
+        var weekday = floor_mod(days + 4, 7)
+        return DateTime {
+            year: civil.year,
+            month: civil.month,
+            day: civil.day,
+            hour: hour as U32,
+            minute: minute as U32,
+            second: second as U32,
+            nanosecond: nanosecond,
+            weekday: weekday as U32,
+            yearday: day_of_year(civil.year, civil.month, civil.day),
+            unix_seconds: seconds,
+        }
+    }
+
+    /// Performs the `now utc` operation used by `core:date`.
+    ///
+    /// # Returns
+    /// A `Result<DateTime, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun now_utc()-> Result<DateTime, String> {
+        match time:now() {
+            Result:Ok(ts) => {
+                return Result:Ok(DateTime:from_unix(ts.seconds(), ts.nanoseconds() as U32))
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Performs the `from ymd hms` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `year`: The input used by this operation.
+    /// - @param `month`: The input used by this operation.
+    /// - @param `day`: The input used by this operation.
+    /// - @param `hour`: The input used by this operation.
+    /// - @param `minute`: The input used by this operation.
+    /// - @param `second`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<DateTime, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun from_ymd_hms(year: I32, month: U32, day: U32, hour: U32, minute: U32, second: U32)-> Result<DateTime, String> {
+        if not Date:is_valid(year, month, day) {
+            return Result:Err(String:from("invalid date"))
+        }
+        match ClockTime:new(hour, minute, second, 0) {
+            Result:Ok(_) => {},
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+        var y = year as I64
+        var m = month as I64
+        var d = day as I64
+        if m <= 2 {
+            y -= 1
+        }
+        var era = floor_div(y, 400)
+        var yoe = y - era * 400
+        var mp = m
+        if mp > 2 {
+            mp -= 3
+        } else {
+            mp += 9
+        }
+        var doy = (153 * mp + 2) / 5 + d - 1
+        var doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        var days = era * 146097 + doe - 719468
+        var secs = days * 86400 + (hour as I64) * 3600 + (minute as I64) * 60 + (second as I64)
+        return Result:Ok(DateTime:from_unix(secs, 0))
+    }
+
+    /// Performs the `date` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Date` value produced by this operation.
+    pub fun date(self)-> Date {
+        return Date { year: self.year, month: self.month, day: self.day, weekday: self.weekday, yearday: self.yearday }
+    }
+
+    /// Performs the `clock time` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `ClockTime` value produced by this operation.
+    pub fun clock_time(self)-> ClockTime {
+        return ClockTime { hour: self.hour, minute: self.minute, second: self.second, nanosecond: self.nanosecond }
+    }
+
+    /// Performs the `year` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    pub fun year(self)-> I32 {
+        return self.year
+    }
+
+    /// Performs the `month` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun month(self)-> U32 {
+        return self.month
+    }
+
+    /// Performs the `day` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun day(self)-> U32 {
+        return self.day
+    }
+
+    /// Performs the `hour` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun hour(self)-> U32 {
+        return self.hour
+    }
+
+    /// Performs the `minute` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun minute(self)-> U32 {
+        return self.minute
+    }
+
+    /// Performs the `second` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun second(self)-> U32 {
+        return self.second
+    }
+
+    /// Performs the `nanosecond` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun nanosecond(self)-> U32 {
+        return self.nanosecond
+    }
+
+    /// Performs the `weekday` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun weekday(self)-> U32 {
+        return self.weekday
+    }
+
+    /// Performs the `yearday` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    pub fun yearday(self)-> U32 {
+        return self.yearday
+    }
+
+    /// Performs the `unix seconds` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun unix_seconds(self)-> I64 {
+        return self.unix_seconds
+    }
+
+    /// Performs the `month name` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun month_name(self)-> String {
+        return month_name(self.month)
+    }
+
+    /// Performs the `weekday name` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun weekday_name(self)-> String {
+        return weekday_name(self.weekday)
+    }
+
+    /// Performs the `iso date` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun iso_date(self)-> String {
+        return self.date().iso()
+    }
+
+    /// Performs the `iso time` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun iso_time(self)-> String {
+        return self.clock_time().iso()
+    }
+
+    /// Performs the `rfc3339 utc` operation used by `core:date`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun rfc3339_utc(self)-> String {
+        var s = self.iso_date() + String:from("T")
+        s = s + self.iso_time()
+        s = s + String:from("Z")
+        return s
+    }
+}
+
+/// Defines the `CivilDate` data type used by `core:date`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+///
+/// # Implementation note
+/// This declaration is internal to `core:date`.
+struct CivilDate {
+    pub year: I32,
+    pub month: U32,
+    pub day: U32,
+}
+
+/// Performs the `is leap year` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `year`: The input used by this operation.
+///
+/// # Returns
+/// The `Bool` value produced by this operation.
+pub fun is_leap_year(year: I32)-> Bool {
+    if year % 400 == 0 {
+        return true
+    }
+    if year % 100 == 0 {
+        return false
+    }
+    return year % 4 == 0
+}
+
+/// Performs the `days in month` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `year`: The input used by this operation.
+/// - @param `month`: The input used by this operation.
+///
+/// # Returns
+/// The `U32` value produced by this operation.
+pub fun days_in_month(year: I32, month: U32)-> U32 {
+    if month == 1 {
+        return 31
+    }
+    if month == 2 {
+        if is_leap_year(year) {
+            return 29
+        }
+        return 28
+    }
+    if month == 3 {
+        return 31
+    }
+    if month == 4 {
+        return 30
+    }
+    if month == 5 {
+        return 31
+    }
+    if month == 6 {
+        return 30
+    }
+    if month == 7 {
+        return 31
+    }
+    if month == 8 {
+        return 31
+    }
+    if month == 9 {
+        return 30
+    }
+    if month == 10 {
+        return 31
+    }
+    if month == 11 {
+        return 30
+    }
+    if month == 12 {
+        return 31
+    }
+    return 0
+}
+
+/// Performs the `month name` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `month`: The input used by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun month_name(month: U32)-> String {
+    if month == 1 {
+        return String:from("January")
+    }
+    if month == 2 {
+        return String:from("February")
+    }
+    if month == 3 {
+        return String:from("March")
+    }
+    if month == 4 {
+        return String:from("April")
+    }
+    if month == 5 {
+        return String:from("May")
+    }
+    if month == 6 {
+        return String:from("June")
+    }
+    if month == 7 {
+        return String:from("July")
+    }
+    if month == 8 {
+        return String:from("August")
+    }
+    if month == 9 {
+        return String:from("September")
+    }
+    if month == 10 {
+        return String:from("October")
+    }
+    if month == 11 {
+        return String:from("November")
+    }
+    if month == 12 {
+        return String:from("December")
+    }
+    return String:from("Invalid")
+}
+
+/// Performs the `month short name` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `month`: The input used by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun month_short_name(month: U32)-> String {
+    if month == 1 {
+        return String:from("Jan")
+    }
+    if month == 2 {
+        return String:from("Feb")
+    }
+    if month == 3 {
+        return String:from("Mar")
+    }
+    if month == 4 {
+        return String:from("Apr")
+    }
+    if month == 5 {
+        return String:from("May")
+    }
+    if month == 6 {
+        return String:from("Jun")
+    }
+    if month == 7 {
+        return String:from("Jul")
+    }
+    if month == 8 {
+        return String:from("Aug")
+    }
+    if month == 9 {
+        return String:from("Sep")
+    }
+    if month == 10 {
+        return String:from("Oct")
+    }
+    if month == 11 {
+        return String:from("Nov")
+    }
+    if month == 12 {
+        return String:from("Dec")
+    }
+    return String:from("Inv")
+}
+
+/// Performs the `weekday name` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `weekday`: The input used by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun weekday_name(weekday: U32)-> String {
+    if weekday == 0 {
+        return String:from("Sunday")
+    }
+    if weekday == 1 {
+        return String:from("Monday")
+    }
+    if weekday == 2 {
+        return String:from("Tuesday")
+    }
+    if weekday == 3 {
+        return String:from("Wednesday")
+    }
+    if weekday == 4 {
+        return String:from("Thursday")
+    }
+    if weekday == 5 {
+        return String:from("Friday")
+    }
+    if weekday == 6 {
+        return String:from("Saturday")
+    }
+    return String:from("Invalid")
+}
+
+/// Performs the `weekday short name` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `weekday`: The input used by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+pub fun weekday_short_name(weekday: U32)-> String {
+    if weekday == 0 {
+        return String:from("Sun")
+    }
+    if weekday == 1 {
+        return String:from("Mon")
+    }
+    if weekday == 2 {
+        return String:from("Tue")
+    }
+    if weekday == 3 {
+        return String:from("Wed")
+    }
+    if weekday == 4 {
+        return String:from("Thu")
+    }
+    if weekday == 5 {
+        return String:from("Fri")
+    }
+    if weekday == 6 {
+        return String:from("Sat")
+    }
+    return String:from("Inv")
+}
+
+/// Implements the `floor div` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:date`.
+fun floor_div(a: I64, b: I64)-> I64 {
+    if a >= 0 {
+        return a / b
+    }
+    return -(((-a) + b - 1) / b)
+}
+
+/// Implements the `floor mod` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `a`: The first input value.
+/// - @param `b`: The second input value.
+///
+/// # Returns
+/// The `I64` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:date`.
+fun floor_mod(a: I64, b: I64)-> I64 {
+    return a - floor_div(a, b) * b
+}
+
+/// Implements the `civil from days` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `days`: The input values processed by this operation.
+///
+/// # Returns
+/// The `CivilDate` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:date`.
+fun civil_from_days(days: I64)-> CivilDate {
+    var z = days + 719468
+    var era = floor_div(z, 146097)
+    var doe = z - era * 146097
+    var yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    var y = yoe + era * 400
+    var doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    var mp = (5 * doy + 2) / 153
+    var d = doy - (153 * mp + 2) / 5 + 1
+    var m = mp + 3
+    if m > 12 {
+        m -= 12
+        y += 1
+    }
+    return CivilDate { year: y as I32, month: m as U32, day: d as U32 }
+}
+
+/// Performs the `day of year` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `year`: The input used by this operation.
+/// - @param `month`: The input used by this operation.
+/// - @param `day`: The input used by this operation.
+///
+/// # Returns
+/// The `U32` value produced by this operation.
+pub fun day_of_year(year: I32, month: U32, day: U32)-> U32 {
+    var out: U32 = day
+    var m: U32 = 1
+    for _ in 0..12 {
+        if m < month {
+            out += days_in_month(year, m)
+            m += 1
+        }
+    }
+    return out
+}
+
+/// Performs the `now utc` operation used by `core:date`.
+///
+/// # Returns
+/// A `Result<DateTime, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun now_utc()-> Result<DateTime, String> {
+    return DateTime:now_utc()
+}
+
+// `date:now()` is intentionally UTC. Local civil time requires a time-zone
+// database and must not be guessed from a fixed offset.
+/// Reads the current time value exposed by this module.
+///
+/// # Returns
+/// A `Result<DateTime, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun now()-> Result<DateTime, String> {
+    return now_utc()
+}
+
+/// Performs the `today utc` operation used by `core:date`.
+///
+/// # Returns
+/// A `Result<Date, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun today_utc()-> Result<Date, String> {
+    match now_utc() {
+        Result:Ok(dt) => {
+            return Result:Ok(Date { year: dt.year, month: dt.month, day: dt.day, weekday: dt.weekday, yearday: dt.yearday })
+        },
+        Result:Err(e) => {
+            return Result:Err(e)
+        },
+    }
+}
+
+/// Performs the `today` operation used by `core:date`.
+///
+/// # Returns
+/// A `Result<Date, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun today()-> Result<Date, String> {
+    return today_utc()
+}
+
+/// Implements the `fixed u32` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `width`: The input used by this operation.
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:date`.
+fun fixed_u32(width: USize, value: U32)-> String {
+    var out = fmt:raw_alloc(width)
+    var div: U32 = 1
+    var i: USize = 1
+    for _ in 0..width {
+        if i < width {
+            div *= 10
+            i += 1
+        }
+    }
+    var pos: USize = 0
+    for _ in 0..width {
+        if pos < width {
+            var digit = (value / div) % 10
+            out[pos] = 48 + digit as U8
+            if div > 1 {
+                div = div / 10
+            }
+            pos += 1
+        }
+    }
+    return String:from_parts(out, width)
+}
+
+/// Implements the `year4` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `year`: The input used by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:date`.
+fun year4(year: I32)-> String {
+    if year < 0 {
+        return fmt:to_string(year)
+    }
+    if year > 9999 {
+        return fmt:to_string(year)
+    }
+    return fixed_u32(4, year as U32)
+}
+
+/// Implements the `two` operation used by `core:date`.
+///
+/// # Parameters
+/// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+///
+/// # Returns
+/// The `String` value produced by this operation.
+///
+/// # Implementation note
+/// This item is an internal implementation detail of `core:date`.
+fun two(value: U32)-> String {
+    return fixed_u32(2, value)
+}

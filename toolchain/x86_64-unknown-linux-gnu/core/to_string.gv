@@ -1,0 +1,144 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:to_string
+//
+// # String conversion
+//
+// Defines `ToString`, which turns displayable primitive values into owned Grove `String` values.
+//
+// # Scope and invariants
+//
+// For format-rich output prefer formatting macros; use `to_string` when an owned text value is needed.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string.String
+use core:fmt
+use core:types.SignedInteger
+use core:types.UnsignedInteger
+use core:types.Float
+
+/// Defines the `ToString` trait contract used by `core:to_string`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait ToString {
+    /// Converts this value to an owned Grove string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:to_string`.
+    fun to_string(self)-> String
+}
+
+/// Implements `ToString` for `String`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl ToString for String {
+    /// Converts this value to an owned Grove string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:to_string`.
+    fun to_string(self)-> String {
+        return self
+    }
+}
+
+/// Implements `ToString` for `Bool`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl ToString for Bool {
+    /// Converts this value to an owned Grove string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:to_string`.
+    fun to_string(self)-> String {
+        if self {
+            return String:from("true")
+        }
+        return String:from("false")
+    }
+}
+
+/// Implements `ToString` for `T: SignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl ToString for T: SignedInteger {
+    /// Converts this value to an owned Grove string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:to_string`.
+    fun to_string(self: T)-> String {
+        return fmt:i128_to_string(self as I128)
+    }
+}
+
+/// Implements `ToString` for `T: UnsignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl ToString for T: UnsignedInteger {
+    /// Converts this value to an owned Grove string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:to_string`.
+    fun to_string(self: T)-> String {
+        return fmt:u128_to_string(self as U128)
+    }
+}
+
+/// Implements `ToString` for `T: Float`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl ToString for T: Float {
+    /// Converts this value to an owned Grove string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:to_string`.
+    fun to_string(self: T)-> String {
+        return fmt:f64_to_string(self as F64)
+    }
+}

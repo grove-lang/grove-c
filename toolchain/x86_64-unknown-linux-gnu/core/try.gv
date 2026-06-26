@@ -1,0 +1,44 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:try
+//
+// # Generic early-return protocol
+//
+// Defines the public protocol consumed by postfix `?`. The compiler binds this
+// surface through one `@[protocol(...)]` directive. That directive names the
+// branch method, flow layout and residual adapter once; implementations of
+// Result, Option, or a library-defined carrier remain ordinary `impl` blocks
+// with no compiler tags.
+///////////////////////////////////////////////////////////////////////////////
+
+/// The branch result of a fallible computation.
+///
+/// `Break` carries the residual used for early return. `Continue` carries the
+/// ordinary output value of the expression.
+pub enum ControlFlow<B, C> {
+    Break(B),
+    Continue(C),
+}
+
+/// Converts a value into either an output or an early-return residual.
+///
+/// The directive deliberately spells every semantic role out at one boundary:
+/// no compiler pass relies on the public names `Try`, `FromResidual`,
+/// `ControlFlow`, `Break`, `Continue`, `branch`, `Result`, or `Option`.
+///
+/// `residual` names the public trait that reconstructs the enclosing function
+/// return type, and `from` names the method required on that trait.
+@[protocol("try", branch = branch, flow = ControlFlow, failure = Break, success = Continue, residual = FromResidual, from = from_residual)]
+pub trait Try {
+    type Output
+    type Residual
+
+    fun branch(self)-> ControlFlow<Self:Residual, Self:Output>
+}
+
+/// Reconstructs a function return type from a residual produced by `Try`.
+///
+/// This is ordinary public trait surface. The single `@[protocol("try", ...)]`
+/// directive on `Try` names it for postfix `?`.
+pub trait FromResidual<R> {
+    fun from_residual(residual: R)-> Self
+}

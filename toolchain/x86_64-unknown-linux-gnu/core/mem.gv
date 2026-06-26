@@ -1,0 +1,140 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:mem
+//
+// # Core memory helpers
+//
+// Provides small raw-memory wrappers and byte-slice utilities used by low-level core code.
+//
+// # Scope and invariants
+//
+// Functions involving pointers, allocation, and manually formed slices require the caller to
+// preserve allocation, lifetime, alignment, and bounds invariants.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:string
+use core:internal:backend:virtual_memory as memory
+use core:internal:backend:allocator as heap
+
+/// Defines the `SliceU8` data type used by `core:mem`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct SliceU8 {
+    pub ptr: *U8,
+    pub len: USize,
+
+    /// Creates a value directly from raw components.
+    ///
+    /// # Parameters
+    /// - @param `ptr`: A raw pointer used by this low-level operation.
+    /// - @param `len`: The requested logical length.
+    ///
+    /// # Returns
+    /// The `SliceU8` value produced by this operation.
+    ///
+    /// # Safety
+    /// The caller must ensure that the supplied raw storage remains valid for the returned value
+    /// and that ownership metadata matches the actual allocation.
+    pub fun from_raw(ptr: *U8, len: USize)-> SliceU8 {
+        return SliceU8 { ptr: ptr, len: len }
+    }
+
+    /// Returns the logical number of elements or bytes currently represented by this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun len(self)-> USize {
+        return self.len
+    }
+}
+
+/// Defines the `SliceI32` data type used by `core:mem`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct SliceI32 {
+    pub ptr: *I32,
+    pub len: USize,
+}
+
+/// Performs the `alloc bytes` operation used by `core:mem`.
+///
+/// # Parameters
+/// - @param `size`: The size in bytes.
+///
+/// # Returns
+/// A `Result<SliceU8, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun alloc_bytes(size: USize)-> Result<SliceU8, String> {
+    match memory:allocate(size) {
+        Result:Ok(ptr) => {
+            return Result:Ok(SliceU8:from_raw(ptr, size))
+        },
+        Result:Err(error) => {
+            return Result:Err(error)
+        },
+    }
+}
+
+/// Copies bytes or values according to this module’s copy behavior.
+///
+/// # Parameters
+/// - @param `dst[]`: The input used by this operation.
+/// - @param `src[]`: The input used by this operation.
+///
+/// # Returns
+/// The `USize` value produced by this operation.
+pub fun copy(dst[]: U8, src[]: U8)-> USize {
+    var n: USize = 0
+    var max = dst.len()
+    if src.len() < max {
+        max = src.len()
+    }
+    for i in 0..max {
+        if i < max {
+            dst[i] = src[i]
+            n = n + 1
+        }
+    }
+    return n
+}
+
+// Raw allocation remains explicit, but the compiler intrinsic boundary lives
+// in the selected target backend rather than inside the public memory API.
+pub fun malloc(size: USize)-> *U8 {
+    return heap:allocate(size)
+}
+
+pub fun free(ptr: *U8)-> () {
+    heap:release(ptr)
+}
+
+pub fun realloc(ptr: *U8, size: USize)-> *U8 {
+    return heap:resize(ptr, size)
+}
+
+/// Allocates zero-initialized raw storage through the target heap backend.
+pub fun alloc_zeroed(size: USize)-> *U8 {
+    return heap:allocate_zeroed(size)
+}
+
+/// Copies a raw memory range through the target heap backend.
+pub fun copy_raw(dst: *U8, src: *U8, size: USize)-> *U8 {
+    return heap:copy(dst, src, size)
+}

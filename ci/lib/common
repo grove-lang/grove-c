@@ -1,0 +1,74 @@
+# frozen_string_literal: true
+#
+require 'fileutils'
+require 'optparse'
+require 'pathname'
+require 'shellwords'
+require 'tmpdir'
+
+module GroveCI
+  # Resolve the repository root from this file, not from Dir.pwd. CI commands
+  # can therefore be started from any directory without accidentally testing a
+  # different checkout that happens to be the current working directory.
+  ROOT = Pathname.new(File.realpath(File.join(__dir__, '..', '..'))).freeze
+
+  module_function
+  #
+  # Execute exactly one external program and fail the active CI contract when
+  # it exits unsuccessfully. Shellwords.join is display-only; `system` receives
+  # the untouched argv array, so spaces or quotes in paths never become shell
+  # syntax. `env` is a deliberate overlay, not a mutation of ENV.
+  def run!(argv, chdir: ROOT, env: {})
+    command = argv.map(&:to_s)
+    puts "+ #{Shellwords.join(command)}"
+    ok = system(env, *command, chdir: chdir.to_s)
+    status = $?&.exitstatus
+    abort "ci: command failed#{status ? " (status #{status})" : ''}" unless ok
+  end
+  #
+  # Normalize a CI build path. Relative paths are anchored at the checkout so
+  # all CI scripts agree regardless of the caller's current directory. This
+  # function does not create the directory; CMake owns that side effect.
+  def build_dir(value)
+    path = Pathname.new(value)
+    path = ROOT.join(path) unless path.absolute?
+    path.expand_path.cleanpath
+  end
+  #
+  # Assert that a completed CMake build exported a runnable front-end. The
+  # explicit precondition produces a direct error when smoke/install checks are
+  # launched before their corresponding build contract.
+  def require_grove_binary!(directory)
+    binary = directory.join('bin', 'grove')
+    abort "ci: expected Grove build output at #{binary}; run ci/build/make or ci/build/ninja first" unless binary.file? && binary.executable?
+    binary
+  end
+  #
+  # Provide a unique disposable prefix for CMake install validation. The
+  # directory is removed after the block even when a child fails, ensuring CI
+  # never needs root or leaves a partial runtime in /usr.
+  def with_temporary_prefix
+    Dir.mktmpdir('grove-ci-install-') do |directory|
+      yield Pathname.new(directory)
+    end
+  end
+  #
+  # Parse the one option shared by smoke and installation tests. Make and Ninja
+  # intentionally keep independent CMake caches, so each caller can provide a
+  # generator-specific default without duplicating option/error handling.
+  def parse_build_dir!(argv, default: 'build/ci/make')
+    options = { build_dir: default }
+    parser = OptionParser.new do |opts|
+      opts.banner = "Usage: #{File.basename($PROGRAM_NAME)} [--build-dir DIR]"
+      opts.on('--build-dir DIR', 'CMake build directory to validate') { |value| options[:build_dir] = value }
+      opts.on('-h', '--help', 'print this help') { puts opts; exit 0 }
+    end
+    parser.parse!(argv)
+    abort "ci: unexpected argument(s): #{argv.join(' ')}" unless argv.empty?
+    build_dir(options[:build_dir])
+  rescue OptionParser::ParseError => error
+    warn "ci: #{error.message}"
+    warn parser
+    exit 2
+  end
+end

@@ -1,0 +1,16 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:runtime
+//
+// Target-ABI entry data made available to core modules. This is deliberately
+// an ordinary external ABI surface: no compiler builtin or /proc fallback is
+// involved. The selected target pack's CRT defines these symbols.
+///////////////////////////////////////////////////////////////////////////////
+
+@[abi("C")]
+extern {
+    @[link_name("grove_runtime_argc")]
+    pub fun argc()-> USize
+
+    @[link_name("grove_runtime_argv")]
+    pub fun argv()-> **U8
+}

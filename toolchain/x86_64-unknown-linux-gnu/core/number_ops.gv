@@ -1,0 +1,626 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:number_ops
+//
+// # Numeric operations
+//
+// Defines common arithmetic, comparison, predicate, and conversion methods for Grove numeric types.
+//
+// # Scope and invariants
+//
+// Conversions use Grove casts. Bounds, precision loss, and signedness behavior follow the target
+// cast semantics.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:types.Number
+
+/// Defines the `NumberOps` trait contract used by `core:number_ops`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait NumberOps {
+    /// Returns this value multiplied by itself.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun square(self)-> Self
+    /// Returns this value multiplied by itself twice.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun cube(self)-> Self
+    /// Returns the smaller of this value and the supplied value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun min(self, other: Self)-> Self
+    /// Returns the larger of this value and the supplied value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun max(self, other: Self)-> Self
+    /// Constrains this value to the inclusive bounds supplied by the caller.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `low`: The inclusive lower bound.
+    /// - @param `high`: The inclusive upper bound.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun clamp(self, low: Self, high: Self)-> Self
+    /// Returns true when this value lies within the supplied inclusive bounds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `low`: The inclusive lower bound.
+    /// - @param `high`: The inclusive upper bound.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun between(self, low: Self, high: Self)-> Bool
+    /// Returns true when this number is zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun is_zero(self)-> Bool
+    /// Returns true when this number is not zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun nonzero(self)-> Bool
+    /// Returns true when this number is positive.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun is_positive(self)-> Bool
+    /// Replaces this value with its square.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun square_mut(&self)-> ()
+    /// Implements the `to i8` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I8` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i8(self)-> I8
+    /// Implements the `to i16` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I16` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i16(self)-> I16
+    /// Implements the `to i32` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i32(self)-> I32
+    /// Implements the `to i64` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i64(self)-> I64
+    /// Implements the `to i128` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I128` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i128(self)-> I128
+    /// Implements the `to u8` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U8` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u8(self)-> U8
+    /// Implements the `to u16` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U16` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u16(self)-> U16
+    /// Implements the `to u32` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u32(self)-> U32
+    /// Implements the `to u64` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U64` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u64(self)-> U64
+    /// Implements the `to u128` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U128` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u128(self)-> U128
+    /// Implements the `to usize` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_usize(self)-> USize
+    /// Implements the `to f32` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `F32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_f32(self)-> F32
+    /// Implements the `to f64` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `F64` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_f64(self)-> F64
+}
+
+/// Implements `NumberOps` for `T: Number`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl NumberOps for T: Number {
+    /// Returns this value multiplied by itself.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun square(self: T)-> T {
+        return self * self
+    }
+
+    /// Returns this value multiplied by itself twice.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun cube(self: T)-> T {
+        return self * self * self
+    }
+
+    /// Returns the smaller of this value and the supplied value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun min(self: T, other: T)-> T {
+        if self < other {
+            return self
+        }
+        return other
+    }
+
+    /// Returns the larger of this value and the supplied value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun max(self: T, other: T)-> T {
+        if self > other {
+            return self
+        }
+        return other
+    }
+
+    /// Constrains this value to the inclusive bounds supplied by the caller.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `low`: The inclusive lower bound.
+    /// - @param `high`: The inclusive upper bound.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun clamp(self: T, low: T, high: T)-> T {
+        if self < low {
+            return low
+        }
+        if self > high {
+            return high
+        }
+        return self
+    }
+
+    /// Returns true when this value lies within the supplied inclusive bounds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `low`: The inclusive lower bound.
+    /// - @param `high`: The inclusive upper bound.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun between(self: T, low: T, high: T)-> Bool {
+        return self >= low and self <= high
+    }
+
+    /// Returns true when this number is zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun is_zero(self: T)-> Bool {
+        return self == 0 as T
+    }
+
+    /// Returns true when this number is not zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun nonzero(self: T)-> Bool {
+        return self != 0 as T
+    }
+
+    /// Returns true when this number is positive.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun is_positive(self: T)-> Bool {
+        return self > 0 as T
+    }
+
+    /// Replaces this value with its square.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun square_mut(&self: T)-> () {
+        self *= self
+    }
+
+    /// Implements the `to i8` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I8` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i8(self: T)-> I8 {
+        return self as I8
+    }
+
+    /// Implements the `to i16` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I16` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i16(self: T)-> I16 {
+        return self as I16
+    }
+
+    /// Implements the `to i32` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i32(self: T)-> I32 {
+        return self as I32
+    }
+
+    /// Implements the `to i64` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i64(self: T)-> I64 {
+        return self as I64
+    }
+
+    /// Implements the `to i128` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I128` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_i128(self: T)-> I128 {
+        return self as I128
+    }
+
+    /// Implements the `to u8` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U8` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u8(self: T)-> U8 {
+        return self as U8
+    }
+
+    /// Implements the `to u16` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U16` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u16(self: T)-> U16 {
+        return self as U16
+    }
+
+    /// Implements the `to u32` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u32(self: T)-> U32 {
+        return self as U32
+    }
+
+    /// Implements the `to u64` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U64` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u64(self: T)-> U64 {
+        return self as U64
+    }
+
+    /// Implements the `to u128` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U128` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_u128(self: T)-> U128 {
+        return self as U128
+    }
+
+    /// Implements the `to usize` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_usize(self: T)-> USize {
+        return self as USize
+    }
+
+    /// Implements the `to f32` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `F32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_f32(self: T)-> F32 {
+        return self as F32
+    }
+
+    /// Implements the `to f64` operation used by `core:number_ops`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `F64` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:number_ops`.
+    fun to_f64(self: T)-> F64 {
+        return self as F64
+    }
+}

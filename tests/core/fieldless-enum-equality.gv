@@ -1,0 +1,10 @@
+enum Flag { One, Two }
+fun main()-> I32 {
+    var a = Flag:One()
+    var b = Flag:One()
+    var c = Flag:Two()
+    if a == b {
+        if a != c { return 23 }
+    }
+    return 1
+}

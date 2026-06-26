@@ -1,0 +1,28 @@
+use std:toml
+
+fun main()-> I32 {
+    var input = String:from("title = \"Beam\"\n") +
+        String:from("answer = 42\nratio = 1.25e2\nhex = 0xdecaf\n") +
+        String:from("when = 1979-05-27T07:32:00.123456789Z\nlocal = 07:32:00.5\n") +
+        String:from("list = [true, false, { name = 'grove', level = 2 }]\n") +
+        String:from("[package.meta]\nname = \"grove\"\n[[package.targets]]\nname = \"native\"\n")
+    match toml:parse(input) {
+        Result:Err(_) => { return 1 },
+        Result:Ok(document) => {
+            match document.get_dotted(String:from("package.meta.name")) {
+                Result:Err(_) => { return 2 },
+                Result:Ok(Option:None()) => { return 3 },
+                Result:Ok(Option:Some(value)) => {
+                    match toml:as_string(value) {
+                        Option:Some(name) => { if not name.equals(String:from("grove")) { return 4 } },
+                        Option:None() => { return 5 },
+                    }
+                },
+            }
+            match toml:stringify(document) {
+                Result:Ok(_) => { return 0 },
+                Result:Err(_) => { return 6 },
+            }
+        },
+    }
+}

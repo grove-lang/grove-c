@@ -1,0 +1,194 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:debug
+//
+// # Debug formatting
+//
+// Defines `Debug`, the structural diagnostic-formatting trait used by the format engine. Primitive,
+// aggregate and byte-string implementations route their representation into a caller-provided sink.
+//
+// # Scope and invariants
+//
+// Debug output is intended for diagnostics and development. Sink callbacks are invoked
+// synchronously and must remain valid for the duration of the call.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:fmt
+use core:string.String
+use core:types.Bytes
+use core:types.SignedInteger
+use core:types.UnsignedInteger
+use core:types.Float
+
+/// Defines the `Debug` trait contract used by `core:debug`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait Debug {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self, sink: ([]U8) => ())-> ()
+}
+
+/// Implements `Debug` for `String`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for String {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self, sink: ([]U8) => ())-> () {
+        fmt:write_byte(sink, 34)
+        sink(self.str())
+        fmt:write_byte(sink, 34)
+    }
+}
+
+/// Implements `Debug` for `Bool`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for Bool {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self, sink: ([]U8) => ())-> () {
+        if self {
+            sink("true")
+        }else { sink("false") }
+    }
+}
+
+/// Implements `Debug` for `T: UnsignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for T: UnsignedInteger {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 10, "0123456789", sink)
+    }
+}
+
+/// Implements `Debug` for `T: SignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for T: SignedInteger {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_signed_decimal(self as I128, sink)
+    }
+}
+
+/// Implements `Debug` for `T: Float`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for T: Float {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_float(self as F64, 6, sink)
+    }
+}
+
+/// Implements `Debug` for `Bytes`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for Bytes {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    fun fmt_debug(self, sink: ([]U8) => ())-> () {
+        fmt:write_byte(sink, 34)
+        sink(self)
+        fmt:write_byte(sink, 34)
+    }
+}
+
+// Structural aggregate implementations. `T...` is a heterogeneous tuple
+// pack and `N` is a compile-time fixed-array length parameter. The intrinsic
+// has no knowledge of Debug itself: it structurally re-invokes the selected
+// method on every element, preserving normal trait dispatch for nested types.
+/// Implements `Debug` for `(T...): Debug`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for (T...): Debug {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    @[intrinsic("grove.aggregate.recurse")]
+    fun fmt_debug(self, sink: ([]U8) => ())-> ();
+}
+
+/// Implements `Debug` for `[T; N]: Debug`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl Debug for [T; N]: Debug {
+    /// Writes the diagnostic representation of this value into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:debug`.
+    @[intrinsic("grove.aggregate.recurse")]
+    fun fmt_debug(self, sink: ([]U8) => ())-> ();
+}

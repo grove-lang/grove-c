@@ -1,0 +1,76 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Public-release metadata and cleanliness check for Grove C.
+#
+# This program does not compile the project. It validates the release contract
+# that should hold before the full CI matrix and source-archive job run.
+
+require 'pathname'
+require 'open3'
+
+ROOT = Pathname.new(File.realpath(File.join(__dir__, '..'))).freeze
+
+errors = []
+
+def read(root, relative)
+  root.join(relative).read(encoding: 'UTF-8').strip
+rescue Errno::ENOENT
+  nil
+end
+
+version = read(ROOT, 'VERSION')
+errors << 'VERSION is missing or empty' if version.nil? || version.empty?
+release_version = version.to_s.downcase.gsub(/\s+/, '-').gsub(/[^a-z0-9.\-]/, '')
+
+required = %w[
+  README.md BUILDING.md CHANGELOG.md ROADMAP.md CONTRIBUTING.md
+  CODE_OF_CONDUCT.md SUPPORT.md SECURITY.md REPOSITORY.md VENDOR.md
+  LICENSE NOTICE docs/releasing.md docs/compatibility.md
+  scripts/source-archive scripts/release-check
+  .github/CODEOWNERS .github/PULL_REQUEST_TEMPLATE.md
+  .github/ISSUE_TEMPLATE/bug.yml .github/ISSUE_TEMPLATE/feature.yml
+  .github/ISSUE_TEMPLATE/config.yml .github/workflows/ci.yml
+  .github/workflows/release.yml
+]
+required.each do |relative|
+  errors << "missing release file: #{relative}" unless ROOT.join(relative).file?
+end
+
+license = read(ROOT, 'LICENSE').to_s
+errors << 'LICENSE must identify Apache License 2.0' unless license.include?('Apache License') && license.include?('Version 2.0')
+errors << 'LICENSE must attribute aktty' unless license.include?('Copyright 2026 aktty')
+notice = read(ROOT, 'NOTICE').to_s
+errors << 'NOTICE must identify Grove C' unless notice.include?('Grove C')
+errors << 'NOTICE must mention LLVM attribution' unless notice.include?('LLVM')
+
+readme = read(ROOT, 'README.md').to_s
+codeowners = read(ROOT, '.github/CODEOWNERS').to_s
+errors << 'README must identify Grove C' unless readme.start_with?('# Grove C')
+errors << 'README must point to grove-lang/grove-c' unless readme.include?('https://github.com/grove-lang/grove-c')
+errors << 'CODEOWNERS must identify the initial maintainer' unless codeowners.include?('@aktty')
+errors << 'README must link to external Beam' unless readme.include?('https://github.com/grove-lang/beam')
+
+changelog = read(ROOT, 'CHANGELOG.md').to_s
+errors << 'CHANGELOG has no Unreleased section' unless changelog.include?('## [Unreleased]')
+errors << "CHANGELOG has no #{release_version} release heading" unless changelog.include?("## [#{release_version}]")
+
+cmake = read(ROOT, 'CMakeLists.txt').to_s
+errors << 'CMake project version diverges from VERSION major/minor/patch' unless cmake.match?(/project\(grove VERSION #{Regexp.escape(version.to_s.split.first)} /)
+
+forbidden = %w[beam docs/beam.md ci/smoke/beam]
+forbidden.each do |relative|
+  errors << "Beam must remain external; unexpected path exists: #{relative}" if ROOT.join(relative).exist?
+end
+
+%w[build .cache dist out].each do |relative|
+  errors << "generated directory must not be committed: #{relative}" if ROOT.join(relative).exist?
+end
+
+if errors.empty?
+  puts "release-check: Grove C #{version} metadata is ready"
+  exit 0
+end
+
+warn "release-check:\n#{errors.map { |error| "  - #{error}" }.join("\n")}" 
+exit 1

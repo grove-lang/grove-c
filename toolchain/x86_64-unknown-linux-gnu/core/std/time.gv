@@ -1,0 +1,640 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:time
+//
+// # Time and duration
+//
+// Provides normalized time specifications, durations, monotonic instants, Linux clock constants,
+// and Unix timestamp queries.
+//
+// # Scope and invariants
+//
+// Wall-clock values can jump when the system clock changes. Use monotonic instants for elapsed-time
+// measurement.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string
+use core:result
+use core:internal:backend:clock as time
+
+// Linux clock_gettime ABI representation. This module exposes values, not FFI.
+/// A normalized time value expressed as seconds and nanoseconds.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct TimeSpec {
+    pub seconds: I64,
+    pub nanoseconds: I64,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Parameters
+    /// - @param `seconds`: A whole-second component or count.
+    /// - @param `nanoseconds`: A nanosecond component or count.
+    ///
+    /// # Returns
+    /// The `TimeSpec` value produced by this operation.
+    pub fun new(seconds: I64, nanoseconds: I64)-> TimeSpec {
+        var sec = seconds
+        var ns = nanoseconds
+        if ns >= 1000000000 {
+            sec += ns / 1000000000
+            ns = ns % 1000000000
+        }
+        if ns < 0 {
+            var borrow = ((-ns) + 999999999) / 1000000000
+            sec -= borrow
+            ns += borrow * 1000000000
+        }
+        return TimeSpec { seconds: sec, nanoseconds: ns }
+    }
+
+    /// Creates or returns the zero value for this API.
+    ///
+    /// # Returns
+    /// The `TimeSpec` value produced by this operation.
+    pub fun zero()-> TimeSpec {
+        return TimeSpec:new(0, 0)
+    }
+
+    /// Returns the whole-second component.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun seconds(self)-> I64 {
+        return self.seconds
+    }
+
+    /// Returns the nanosecond component.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun nanoseconds(self)-> I64 {
+        return self.nanoseconds
+    }
+
+    /// Converts this duration or time value to whole milliseconds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun as_millis(self)-> I64 {
+        return self.seconds * 1000 + self.nanoseconds / 1000000
+    }
+
+    /// Converts this duration or time value to whole microseconds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun as_micros(self)-> I64 {
+        return self.seconds * 1000000 + self.nanoseconds / 1000
+    }
+
+    /// Converts this duration or time value to nanoseconds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I128` value produced by this operation.
+    pub fun as_nanos(self)-> I128 {
+        return (self.seconds as I128) * 1000000000 + self.nanoseconds as I128
+    }
+
+    /// Adds the right-hand operand to this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `TimeSpec` value produced by this operation.
+    pub fun +(self, rhs: Duration)-> TimeSpec {
+        return TimeSpec:new(self.seconds + rhs.seconds, self.nanoseconds + rhs.nanoseconds)
+    }
+
+    /// Subtracts the right-hand operand from this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `TimeSpec` value produced by this operation.
+    pub fun -(self, rhs: Duration)-> TimeSpec {
+        return TimeSpec:new(self.seconds - rhs.seconds, self.nanoseconds - rhs.nanoseconds)
+    }
+
+    /// Computes the duration between this time value and an earlier one.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `earlier`: The earlier time value used for comparison.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun duration_since(self, earlier: TimeSpec)-> Duration {
+        return Duration:new(self.seconds - earlier.seconds, self.nanoseconds - earlier.nanoseconds)
+    }
+}
+
+/// A normalized signed duration expressed as seconds and nanoseconds.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Duration {
+    pub seconds: I64,
+    pub nanoseconds: I64,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Parameters
+    /// - @param `seconds`: A whole-second component or count.
+    /// - @param `nanoseconds`: A nanosecond component or count.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun new(seconds: I64, nanoseconds: I64)-> Duration {
+        var ts = TimeSpec:new(seconds, nanoseconds)
+        return Duration { seconds: ts.seconds, nanoseconds: ts.nanoseconds }
+    }
+
+    /// Creates or returns the zero value for this API.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun zero()-> Duration {
+        return Duration:new(0, 0)
+    }
+
+    /// Creates a duration from whole seconds.
+    ///
+    /// # Parameters
+    /// - @param `seconds`: A whole-second component or count.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun from_secs(seconds: I64)-> Duration {
+        return Duration:new(seconds, 0)
+    }
+
+    /// Creates a duration from milliseconds.
+    ///
+    /// # Parameters
+    /// - @param `milliseconds`: A millisecond count.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun from_millis(milliseconds: I64)-> Duration {
+        return Duration:new(milliseconds / 1000, (milliseconds % 1000) * 1000000)
+    }
+
+    /// Creates a duration from microseconds.
+    ///
+    /// # Parameters
+    /// - @param `microseconds`: A microsecond count.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun from_micros(microseconds: I64)-> Duration {
+        return Duration:new(microseconds / 1000000, (microseconds % 1000000) * 1000)
+    }
+
+    /// Creates a duration from nanoseconds.
+    ///
+    /// # Parameters
+    /// - @param `nanoseconds`: A nanosecond component or count.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun from_nanos(nanoseconds: I64)-> Duration {
+        return Duration:new(nanoseconds / 1000000000, nanoseconds % 1000000000)
+    }
+
+    /// Returns the whole-second component.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun seconds(self)-> I64 {
+        return self.seconds
+    }
+
+    /// Returns the nanosecond component.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun nanoseconds(self)-> I64 {
+        return self.nanoseconds
+    }
+
+    /// Converts this duration or time value to whole milliseconds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun as_millis(self)-> I64 {
+        return self.seconds * 1000 + self.nanoseconds / 1000000
+    }
+
+    /// Converts this duration or time value to whole microseconds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I64` value produced by this operation.
+    pub fun as_micros(self)-> I64 {
+        return self.seconds * 1000000 + self.nanoseconds / 1000
+    }
+
+    /// Converts this duration or time value to nanoseconds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I128` value produced by this operation.
+    pub fun as_nanos(self)-> I128 {
+        return (self.seconds as I128) * 1000000000 + self.nanoseconds as I128
+    }
+
+    /// Returns true when this number is zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_zero(self)-> Bool {
+        return self.seconds == 0 and self.nanoseconds == 0
+    }
+
+    /// Returns true when this duration or value is negative.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_negative(self)-> Bool {
+        return self.seconds < 0
+    }
+
+    /// Adds the right-hand operand to this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun +(self, rhs: Duration)-> Duration {
+        return Duration:new(self.seconds + rhs.seconds, self.nanoseconds + rhs.nanoseconds)
+    }
+
+    /// Subtracts the right-hand operand from this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun -(self, rhs: Duration)-> Duration {
+        return Duration:new(self.seconds - rhs.seconds, self.nanoseconds - rhs.nanoseconds)
+    }
+
+    /// Multiplies this value by the right-hand operand.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `multiplier`: The scalar multiplier.
+    ///
+    /// # Returns
+    /// The `Duration` value produced by this operation.
+    pub fun *(self, multiplier: I64)-> Duration {
+        return Duration:new(self.seconds * multiplier, self.nanoseconds * multiplier)
+    }
+}
+
+/// A monotonic time measurement point.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Instant {
+    pub value: TimeSpec,
+
+    /// Reads the current time value exposed by this module.
+    ///
+    /// # Returns
+    /// A `Result<Instant, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun now()-> Result<Instant, String> {
+        match monotonic() {
+            Result:Ok(value) => {
+                return Result:Ok(Instant { value: value })
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Returns the duration elapsed since this instant was captured.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<Duration, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun elapsed(self)-> Result<Duration, String> {
+        match monotonic() {
+            Result:Ok(current) => {
+                return Result:Ok(current.duration_since(self.value))
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Performs the `raw` operation used by `core:time`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `TimeSpec` value produced by this operation.
+    pub fun raw(self)-> TimeSpec {
+        return self.value
+    }
+}
+
+/// Defines the `Clock` data type used by `core:time`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Clock {
+    pub realtime: I32,
+    pub monotonic: I32,
+    pub process_cpu: I32,
+    pub thread_cpu: I32,
+    pub monotonic_raw: I32,
+    pub realtime_coarse: I32,
+    pub monotonic_coarse: I32,
+    pub boottime: I32,
+
+    /// Returns the value at a zero-based index when the index is in bounds.
+    ///
+    /// # Returns
+    /// The `Clock` value produced by this operation.
+    pub fun get()-> Clock {
+        return Clock {
+            realtime: 0,
+            monotonic: 1,
+            process_cpu: 2,
+            thread_cpu: 3,
+            monotonic_raw: 4,
+            realtime_coarse: 5,
+            monotonic_coarse: 6,
+            boottime: 7,
+        }
+    }
+}
+
+/// Performs the `clock get` operation used by `core:time`.
+///
+/// # Parameters
+/// - @param `clock`: A platform clock identifier.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun clock_get(clock: I32)-> Result<TimeSpec, String> {
+    match time:read_clock(clock) {
+        Result:Ok(value) => {
+            return Result:Ok(TimeSpec:new(value.seconds, value.nanoseconds))
+        },
+        Result:Err(error) => {
+            return Result:Err(error)
+        },
+    }
+}
+
+/// Reads the current time value exposed by this module.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun now()-> Result<TimeSpec, String> {
+    var clocks = Clock:get()
+    return clock_get(clocks.realtime)
+}
+
+/// Reads the current realtime clock value.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun realtime()-> Result<TimeSpec, String> {
+    return now()
+}
+
+/// Reads the monotonic clock value suitable for elapsed-time measurement.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun monotonic()-> Result<TimeSpec, String> {
+    var clocks = Clock:get()
+    return clock_get(clocks.monotonic)
+}
+
+/// Performs the `monotonic raw` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun monotonic_raw()-> Result<TimeSpec, String> {
+    var clocks = Clock:get()
+    return clock_get(clocks.monotonic_raw)
+}
+
+/// Performs the `boottime` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun boottime()-> Result<TimeSpec, String> {
+    var clocks = Clock:get()
+    return clock_get(clocks.boottime)
+}
+
+/// Performs the `process cpu time` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun process_cpu_time()-> Result<TimeSpec, String> {
+    var clocks = Clock:get()
+    return clock_get(clocks.process_cpu)
+}
+
+/// Performs the `thread cpu time` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<TimeSpec, String>` value describing either the successful operation result or a
+/// reported failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun thread_cpu_time()-> Result<TimeSpec, String> {
+    var clocks = Clock:get()
+    return clock_get(clocks.thread_cpu)
+}
+
+/// Performs the `unix seconds` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<I64, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun unix_seconds()-> Result<I64, String> {
+    match now() {
+        Result:Ok(v) => {
+            return Result:Ok(v.seconds())
+        },
+        Result:Err(e) => {
+            return Result:Err(e)
+        },
+    }
+}
+
+/// Performs the `unix millis` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<I64, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun unix_millis()-> Result<I64, String> {
+    match now() {
+        Result:Ok(v) => {
+            return Result:Ok(v.as_millis())
+        },
+        Result:Err(e) => {
+            return Result:Err(e)
+        },
+    }
+}
+
+/// Performs the `unix micros` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<I64, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun unix_micros()-> Result<I64, String> {
+    match now() {
+        Result:Ok(v) => {
+            return Result:Ok(v.as_micros())
+        },
+        Result:Err(e) => {
+            return Result:Err(e)
+        },
+    }
+}
+
+/// Performs the `unix nanos` operation used by `core:time`.
+///
+/// # Returns
+/// A `Result<I128, String>` value describing either the successful operation result or a reported
+/// failure.
+///
+/// # Errors
+/// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+/// module-specific reason.
+pub fun unix_nanos()-> Result<I128, String> {
+    match now() {
+        Result:Ok(v) => {
+            return Result:Ok(v.as_nanos())
+        },
+        Result:Err(e) => {
+            return Result:Err(e)
+        },
+    }
+}

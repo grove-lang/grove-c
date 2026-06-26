@@ -1,0 +1,61 @@
+use core:io
+use core:try.{ControlFlow, FromResidual, Try}
+
+enum Packet<T, E> {
+    Payload(T),
+    Fault(E),
+}
+
+enum PacketResidual<E> {
+    Fault(E),
+}
+
+impl<T, E> Try for Packet<T, E> {
+    type Output = T
+    type Residual = PacketResidual<E>
+
+    fun branch(self)-> ControlFlow<PacketResidual<E>, T> {
+        match self {
+            Packet:Payload(value) => {
+                return ControlFlow:Continue(value)
+            },
+            Packet:Fault(error) => {
+                return ControlFlow:Break(PacketResidual:Fault(error))
+            },
+        }
+    }
+}
+
+impl<T, E> FromResidual<PacketResidual<E>> for Packet<T, E> {
+    fun from_residual(residual: PacketResidual<E>)-> Packet<T, E> {
+        match residual {
+            PacketResidual:Fault(error) => {
+                return Packet:Fault(error)
+            },
+        }
+    }
+}
+
+fun source(ok: Bool)-> Packet<I32, I32> {
+    if ok {
+        return Packet:Payload(41)
+    }
+    return Packet:Fault(9)
+}
+
+fun consume(ok: Bool)-> Packet<I32, I32> {
+    var value = source(ok)?
+    return Packet:Payload(value + 1)
+}
+
+fun main()-> I32 {
+    match consume(true) {
+        Packet:Payload(value) => {
+            io:println("{}", value)
+            return 0
+        },
+        Packet:Fault(_) => {
+            return 1
+        },
+    }
+}

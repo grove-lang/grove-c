@@ -1,0 +1,113 @@
+{
+  "name": "grove",
+  "displayName": "Grove",
+  "description": "Compiler-backed language support for Grove.",
+  "version": "1.0.0-beta.0",
+  "publisher": "grove-lang",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters",
+    "Linters"
+  ],
+  "keywords": [
+    "grove",
+    "gvc",
+    "systems",
+    "language"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onLanguage:grove",
+    "onCommand:grove.restartServer",
+    "onCommand:grove.showServerOutput"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "grove",
+        "aliases": [
+          "Grove",
+          "grove"
+        ],
+        "extensions": [
+          ".gv"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "grove",
+        "scopeName": "source.grove",
+        "path": "./syntaxes/grove.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "grove.restartServer",
+        "title": "Grove: Restart Language Server"
+      },
+      {
+        "command": "grove.showServerOutput",
+        "title": "Grove: Show Language Server Output"
+      }
+    ],
+    "configuration": {
+      "title": "Grove",
+      "properties": {
+        "grove.server.path": {
+          "type": "string",
+          "default": "grove",
+          "markdownDescription": "Path to the `grove` executable that provides `grove server --stdio`."
+        },
+        "grove.toolchain.runtimePath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional Grove runtime root containing `toolchain/DEFAULT.conf`, for example `/usr/lib/grove`. Leave empty for executable-relative discovery."
+        },
+        "grove.toolchain.manifestPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Optional absolute path to `CORE-MANIFEST.conf`. This takes precedence over runtime-root discovery for the language server."
+        },
+        "grove.server.trace": {
+          "type": "string",
+          "default": "off",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "description": "Log Grove LSP traffic in the Grove Language Server output channel."
+        },
+        "grove.format.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable Grove document and range formatting through `grove server`."
+        },
+        "grove.diagnostics.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Publish compiler-backed semantic diagnostics while editing Grove files."
+        }
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/grovelang/grove"
+  },
+  "bugs": {
+    "url": "https://github.com/grovelang/grove/issues"
+  },
+  "homepage": "https://grove-lang.org",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "check": "npm run build && node --check dist/extension.js && node --check dist/lsp/client.js && node --check dist/lsp/framing.js && node --check dist/runtime/lifecycle.js && node --check dist/providers/index.js && node --check dist/providers/intelligence.js",
+    "package": "npm run check && node scripts/package.js"
+  }
+}

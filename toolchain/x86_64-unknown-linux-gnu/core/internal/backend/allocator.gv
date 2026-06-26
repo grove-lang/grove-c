@@ -1,0 +1,33 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:allocator
+//
+// Compiler-owned heap intrinsic boundary. The public core:mem API owns the
+// caller contract; this backend centralizes intrinsic declarations so ordinary
+// library modules never use compiler intrinsics directly.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:builtins:mem
+
+pub fun allocate(size: USize)-> *U8 {
+    return mem:malloc(size)
+}
+
+pub fun release(ptr: *U8)-> () {
+    mem:free(ptr)
+}
+
+pub fun resize(ptr: *U8, size: USize)-> *U8 {
+    return mem:realloc(ptr, size)
+}
+
+pub fun allocate_zeroed(size: USize)-> *U8 {
+    var ptr = allocate(size)
+    if ptr as USize != 0 {
+        mem:zero(ptr, size)
+    }
+    return ptr
+}
+
+pub fun copy(dst: *U8, src: *U8, size: USize)-> *U8 {
+    return mem:copy(dst, src, size)
+}

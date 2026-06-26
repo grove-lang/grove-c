@@ -1,0 +1,88 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Grove source-build selector.
+#
+# This executable owns only generator selection. Make/Ninja implementation,
+# command construction, cache validation and build-directory safety remain in
+# build-scripts/make, build-scripts/ninja and build-scripts/common.
+#
+# It never invokes sudo, installs packages, fetches network content or deletes
+# files. Unknown arguments are passed unchanged to the selected build program.
+#
+# Examples:
+#   ./bootstrap
+#   ./bootstrap --ninja --release
+#   ./bootstrap --generator make --build-dir out/debug
+
+ROOT = File.realpath(__dir__)
+
+# Validate the source-owned static LLVM SDK before selecting a CMake generator.
+# Make and Ninja are interchangeable frontends; an incomplete vendor archive is
+# independent of that choice and must be reported before prompting the user.
+load File.join(__dir__, 'build-scripts', 'common')
+
+def affirmative?(value)
+  %w[y yes].include?(value.to_s.strip.downcase)
+end
+
+def help
+  puts <<~TEXT
+    Usage: ./bootstrap [selector options] [build options]
+
+    Selector options:
+      --generator make|ninja  choose the CMake generator
+      --make                  shorthand for --generator make
+      --ninja                 shorthand for --generator ninja
+      -h, --help              print this help
+
+    Build options are forwarded unchanged. See ./build-scripts/make --help or
+    ./build-scripts/ninja --help for --release, --debug, --build-dir, --clean,
+    --jobs. Run ./ci/run for build, installation and protocol validation.
+  TEXT
+end
+
+# Do not use OptionParser here: it would reject valid options that belong to the
+# delegated build program. This parser consumes only bootstrap's own flags.
+def select_generator(arguments)
+  chosen = nil
+  forwarded = []
+  index = 0
+  while index < arguments.length
+    argument = arguments[index]
+    case argument
+    when '--make' then chosen = 'make'
+    when '--ninja' then chosen = 'ninja'
+    when '--generator'
+      index += 1
+      abort 'bootstrap: --generator requires make or ninja' if index >= arguments.length
+      chosen = arguments[index]
+    when /\A--generator=(.+)\z/ then chosen = Regexp.last_match(1)
+    when '-h', '--help' then help; exit 0
+    else forwarded << argument
+    end
+    index += 1
+  end
+
+  chosen ||= ENV['GROVE_BOOTSTRAP_GENERATOR']
+  unless chosen.nil? || %w[make ninja].include?(chosen)
+    abort "bootstrap: generator must be make or ninja, got #{chosen.inspect}"
+  end
+
+  # A real terminal receives the requested Ninja question. Non-interactive
+  # callers get a stable Make default unless they choose explicitly.
+  if chosen.nil? && $stdin.tty? && $stdout.tty?
+    print 'Build Grove with Ninja? [y/N] '
+    chosen = affirmative?($stdin.gets) ? 'ninja' : 'make'
+  end
+  [chosen || 'make', forwarded]
+end
+
+llvm_sdk = GroveBuild.audit_vendored_llvm!
+puts "bootstrap: vendored static LLVM: #{llvm_sdk}"
+
+generator, forwarded = select_generator(ARGV)
+program = File.join(ROOT, 'build-scripts', generator)
+abort "bootstrap: missing executable build program: #{program}" unless File.file?(program) && File.executable?(program)
+puts "bootstrap: selected #{generator == 'ninja' ? 'Ninja' : 'Unix Makefiles'}"
+exec program, *forwarded

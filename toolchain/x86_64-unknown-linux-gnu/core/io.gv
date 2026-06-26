@@ -1,0 +1,331 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:io
+//
+// # Core input and output
+//
+// Provides `File`, standard-stream access, byte-oriented output, formatted output macros, process
+// exit, and panic support.
+//
+// # Scope and invariants
+//
+// The public formatting macros are the normal application entry point. `File` methods expose direct
+// descriptor operations and return OS failures as `Result` values.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string
+use core:result
+use core:fmt
+use core:fmt.FormatArgs
+use core:internal:backend:streams as io
+
+/// A lightweight wrapper around an operating-system file descriptor.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct File {
+    /// Operating-system file descriptor.
+    fd: I32,
+
+    /// Returns a handle for the process standard input stream.
+    ///
+    /// # Returns
+    /// The `File` value produced by this operation.
+    pub fun stdin()-> File {
+        var streams = io:standard_streams()
+        return File { fd: streams.input }
+    }
+
+    /// Returns a handle for the process standard output stream.
+    ///
+    /// # Returns
+    /// The `File` value produced by this operation.
+    pub fun stdout()-> File {
+        var streams = io:standard_streams()
+        return File { fd: streams.output }
+    }
+
+    /// Returns a handle for the process standard error stream.
+    ///
+    /// # Returns
+    /// The `File` value produced by this operation.
+    pub fun stderr()-> File {
+        var streams = io:standard_streams()
+        return File { fd: streams.error }
+    }
+
+    /// Writes bytes or text to the selected output destination.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `bytes[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<USize, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun write(&self, bytes[]: U8)-> Result<USize, String> {
+        return io:write_once(self.fd, bytes)
+    }
+
+    /// Writes all supplied bytes or returns the encountered output error.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `bytes[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun write_all(&self, bytes[]: U8)-> Result<(), String> {
+        return io:write_all(self.fd, bytes)
+    }
+
+    /// Reads bytes from the selected input destination into the supplied buffer.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `buffer[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<USize, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun read(&self, buffer[]: U8)-> Result<USize, String> {
+        return io:read(self.fd, buffer)
+    }
+}
+
+/// Writes raw bytes to standard output.
+///
+/// # Parameters
+/// - @param `bytes[]`: The input used by this operation.
+pub fun write_bytes(bytes[]: U8)-> () {
+    var out = File:stdout()
+    out.write_all(bytes).unwrap()
+}
+
+/// Writes raw bytes to standard error.
+///
+/// # Parameters
+/// - @param `bytes[]`: The input used by this operation.
+pub fun ewrite_bytes(bytes[]: U8)-> () {
+    var err = File:stderr()
+    err.write_all(bytes).unwrap()
+}
+
+/// Writes bytes or text to the selected output destination.
+///
+/// # Parameters
+/// - @param `text[]`: The input used by this operation.
+pub fun write(text[]: U8)-> () {
+    write_bytes(text)
+}
+
+/// Writes bytes or text to the selected output destination.
+///
+/// # Parameters
+/// - @param `text`: The text or byte text processed by this operation.
+pub fun write(text: String)-> () {
+    write_bytes(text.str())
+}
+
+/// Performs the `ewrite` operation used by `core:io`.
+///
+/// # Parameters
+/// - @param `text[]`: The input used by this operation.
+pub fun ewrite(text[]: U8)-> () {
+    ewrite_bytes(text)
+}
+
+/// Performs the `ewrite` operation used by `core:io`.
+///
+/// # Parameters
+/// - @param `text`: The text or byte text processed by this operation.
+pub fun ewrite(text: String)-> () {
+    ewrite_bytes(text.str())
+}
+
+/// Writes pre-parsed formatting arguments to standard output.
+///
+/// # Parameters
+/// - @param `args`: The input values processed by this operation.
+pub fun write_args(args: FormatArgs)-> () {
+    var out = File:stdout()
+    fmt:write_args((bytes: []U8) => {
+        out.write_all(bytes).unwrap()
+    },
+    args)
+}
+
+/// Writes pre-parsed formatting arguments to standard error.
+///
+/// # Parameters
+/// - @param `args`: The input values processed by this operation.
+pub fun ewrite_args(args: FormatArgs)-> () {
+    var err = File:stderr()
+    fmt:write_args((bytes: []U8) => {
+        err.write_all(bytes).unwrap()
+    },
+    args)
+}
+
+/* These are macros so the original typed value remains visible to
+   fmt:format_args.  They are ordinary source macros, not compiler names. */
+/// Expands the `write_value` declarative macro defined by `core:io`.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `value`: An expression captured by the macro matcher.
+pub macro write_value {
+    ($value:expr) => {
+        write_args(fmt:format_args("{}", $value))
+    }
+}
+
+/// Expands the `ewrite_value` declarative macro defined by `core:io`.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `value`: An expression captured by the macro matcher.
+pub macro ewrite_value {
+    ($value:expr) => {
+        ewrite_args(fmt:format_args("{}", $value))
+    }
+}
+
+/// Prints formatted output without appending a newline.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `fmt`: A literal captured by the macro matcher.
+/// - @param `args`: An expression captured by the macro matcher.
+pub macro print {
+    ($fmt:literal $(, $args:expr)*) => {
+        write_args(fmt:format_args($fmt, $args...))
+    }
+    ($value:expr) => {
+        write_value($value)
+    }
+}
+
+/// Prints formatted output followed by a newline.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `fmt`: A literal captured by the macro matcher.
+/// - @param `args`: An expression captured by the macro matcher.
+pub macro println {
+    () => {
+        write_bytes("\n")
+    }
+    ($fmt:literal $(, $args:expr)*) => {
+        write_args(fmt:format_args($fmt, $args...))
+        write_bytes("\n")
+    }
+    ($value:expr) => {
+        write_value($value)
+        write_bytes("\n")
+    }
+}
+
+/// Prints formatted output on standard error without appending a newline.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `fmt`: A literal captured by the macro matcher.
+/// - @param `args`: An expression captured by the macro matcher.
+pub macro eprint {
+    ($fmt:literal $(, $args:expr)*) => {
+        ewrite_args(fmt:format_args($fmt, $args...))
+    }
+    ($value:expr) => {
+        ewrite_value($value)
+    }
+}
+
+/// Prints formatted output followed by a newline on standard error.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `fmt`: A literal captured by the macro matcher.
+/// - @param `args`: An expression captured by the macro matcher.
+pub macro eprintln {
+    () => {
+        ewrite_bytes("\n")
+    }
+    ($fmt:literal $(, $args:expr)*) => {
+        ewrite_args(fmt:format_args($fmt, $args...))
+        ewrite_bytes("\n")
+    }
+    ($value:expr) => {
+        ewrite_value($value)
+        ewrite_bytes("\n")
+    }
+}
+
+/// Terminates the current process with the supplied exit code.
+///
+/// # Parameters
+/// - @param `code`: An operating-system or process exit code.
+pub fun exit(code: I32)-> () {
+    io:terminate(code)
+}
+
+/// Formats a diagnostic message and terminates through Grove panic behavior.
+///
+/// # Expansion
+/// Macro arguments are matched syntactically and expanded before ordinary type checking. The
+/// generated Grove code remains visible to compiler diagnostics after expansion.
+///
+/// # Parameters
+/// - @param `fmt`: A literal captured by the macro matcher.
+/// - @param `args`: An expression captured by the macro matcher.
+pub macro panic {
+    ($fmt:literal $(, $args:expr)*) => {
+        ewrite_bytes("panic: ")
+        ewrite_args(fmt:format_args($fmt, $args...))
+        ewrite_bytes("\n")
+        exit(1)
+    }
+    ($value:expr) => {
+        ewrite_bytes("panic: ")
+        ewrite_value($value)
+        ewrite_bytes("\n")
+        exit(1)
+    }
+}

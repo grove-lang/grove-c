@@ -1,0 +1,8 @@
+use std:process as proc
+
+fun main() {
+    var command = proc:Command:new("echo")
+    command.arg("hello from Grove").unwrap()
+    var status = command.status().unwrap()
+    println("status={}", status.code())
+}

@@ -1,0 +1,14 @@
+enum Inner { Number(I32) }
+enum Outer { Wrap(Inner) }
+
+fun plus_one(value: I32)-> I32 { return value + 1 }
+
+fun main()-> I32 {
+    var value = Outer:Wrap(Inner:Number(41))
+    match value {
+        Outer:Wrap(Inner:Number(number)) => {
+            println("{}", plus_one(number))
+            return plus_one(number)
+        },
+    }
+}

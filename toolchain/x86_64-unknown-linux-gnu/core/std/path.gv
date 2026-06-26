@@ -1,0 +1,218 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:path
+//
+// Pure lexical POSIX path operations. These functions never touch the filesystem.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result.Result
+use core:string.String
+use core:vec.Vec
+use core:std:text.StringBuilder
+
+pub const SEPARATOR: U8 = 47
+pub const DOT: U8 = 46
+
+pub fun is_absolute(path: String)-> Bool {
+    if path.len == 0 {
+        return false
+    }
+    return path.ptr[0] == SEPARATOR
+}
+
+pub fun is_relative(path: String)-> Bool {
+    return not is_absolute(path)
+}
+
+pub fun has_trailing_separator(path: String)-> Bool {
+    if path.len == 0 {
+        return false
+    }
+    return path.ptr[path.len - 1] == SEPARATOR
+}
+
+fun trimmed_end(path: String)-> USize {
+    var end: USize = path.len
+    var one: USize = 1
+    for _ in 0..path.len {
+        if end > one and path.ptr[end - one] == SEPARATOR {
+            end -= one
+        }
+    }
+    return end
+}
+
+fun component_start(path: String, end: USize)-> USize {
+    var start: USize = 0
+    var one: USize = 1
+    for i in 0..end {
+        if path.ptr[i] == SEPARATOR {
+            start = i + one
+        }
+    }
+    return start
+}
+
+/// Returns the final lexical component without trailing separators.
+pub fun basename(path: String)-> Result<String, String> {
+    var end = trimmed_end(path)
+    if end == 0 {
+        return Result:Ok(String:empty())
+    }
+    return path.slice(component_start(path, end), end)
+}
+
+/// Returns the lexical parent. An empty or single relative component has `.`
+/// as its parent; root remains `/`.
+pub fun dirname(path: String)-> Result<String, String> {
+    var end = trimmed_end(path)
+    if end == 0 {
+        return Result:Ok(String:from("."))
+    }
+    var start = component_start(path, end)
+    if start == 0 {
+        return Result:Ok(String:from("."))
+    }
+    if start == 1 and path.ptr[0] == SEPARATOR {
+        return path.slice(0, 1)
+    }
+    return path.slice(0, start - 1)
+}
+
+/// Returns the final extension without the leading dot. Dotfiles such as
+/// `.profile` deliberately have no extension.
+pub fun extension(path: String)-> Result<String, String> {
+    var end = trimmed_end(path)
+    var start = component_start(path, end)
+    var dot: USize = 0
+    var found = false
+    for i in start..end {
+        if path.ptr[i] == DOT {
+            dot = i
+            found = true
+        }
+    }
+    if not found or dot == start {
+        return Result:Ok(String:empty())
+    }
+    return path.slice(dot + 1, end)
+}
+
+/// Accepts either `gv` or `.gv` and compares it to `extension(path)`.
+pub fun has_extension(path: String, ext: String)-> Bool {
+    match extension(path) {
+        Result:Ok(actual) => {
+            var expected = ext
+            if expected.len != 0 {
+                if expected.ptr[0] == DOT {
+                    match expected.slice(1, expected.len) {
+                    Result:Ok(without_dot) => { expected = without_dot },
+                        Result:Err(_) => { return false },
+                    }
+                }
+            }
+            return actual.equals(expected)
+        },
+        Result:Err(_) => { return false },
+    }
+}
+
+/// Replaces the final extension. `ext` may contain a leading dot. An empty
+/// extension removes the existing extension.
+pub fun with_extension(path: String, ext: String)-> Result<String, String> {
+    var end = trimmed_end(path)
+    var start = component_start(path, end)
+    var cut = end
+    var dot: USize = 0
+    var found = false
+    for i in start..end {
+        if path.ptr[i] == DOT {
+            dot = i
+            found = true
+        }
+    }
+    if found and dot != start {
+        cut = dot
+    }
+    var base = path.slice(0, cut)?
+    if ext.len == 0 {
+        return Result:Ok(base)
+    }
+    if ext.ptr[0] == DOT {
+        return String:concat(base, ext)
+    }
+    var prefix = String:concat(base, String:from("."))?
+    return String:concat(prefix, ext)
+}
+
+/// Joins `b` to `a`. An absolute `b` replaces `a`.
+pub fun join(a: String, b: String)-> Result<String, String> {
+    if a.len == 0 {
+        return b.copy()
+    }
+    if b.len == 0 {
+        return a.copy()
+    }
+    if is_absolute(b) {
+        return b.copy()
+    }
+    if has_trailing_separator(a) {
+        return String:concat(a, b)
+    }
+    var prefix = String:concat(a, String:from("/"))?
+    return String:concat(prefix, b)
+}
+
+/// Collapses repeated separators, `.` and reducible `..` components without
+/// consulting the filesystem. Relative leading `..` components are preserved.
+pub fun normalize(path: String)-> Result<String, String> {
+    var absolute = is_absolute(path)
+    var parts = path.split(String:from("/"))?
+    var kept = Vec<String>:new()
+    for i in 0..parts.len() {
+        var part = parts.at(i)
+        if part.len == 0 or part.equals(".") {
+        } else if part.equals("..") {
+            var reduce = false
+            if kept.len() != 0 {
+                var last = kept.last().unwrap()
+                if not last.equals("..") {
+                    reduce = true
+                }
+            }
+            if reduce {
+                kept.pop()
+            } else if not absolute {
+                kept.push(part)?
+            }
+        } else {
+            kept.push(part)?
+        }
+    }
+
+    var out = StringBuilder:new()
+    if absolute {
+        out.append("/")?
+    }
+    for i in 0..kept.len() {
+        if i != 0 {
+            out.append("/")?
+        }
+        out.append_str(kept.at(i))?
+    }
+    if out.is_empty() {
+        return Result:Ok(String:from("."))
+    }
+    return Result:Ok(out.finish())
+}
+
+pub fun filename_starts_hidden(path: String)-> Bool {
+    match basename(path) {
+        Result:Ok(name) => {
+            if name.len == 0 {
+                return false
+            }
+            return name.ptr[0] == DOT
+        },
+        Result:Err(_) => { return false },
+    }
+}

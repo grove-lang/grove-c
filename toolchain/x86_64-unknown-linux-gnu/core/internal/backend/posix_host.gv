@@ -1,0 +1,152 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:posix_host_host
+//
+// Linux/POSIX host backend selected by the x86_64 target pack.
+//
+// This is the single ABI-owning module for host environment, process and task
+// facilities. Its declarations intentionally mirror the platform boundary;
+// callers above it work with library concepts such as environment state,
+// descriptors, child processes and durations instead of libc function names.
+//
+// A future target replaces this module (and, where needed, its companion
+// backends) without exposing libc, errno conventions or POSIX constants to
+// `core` or `std` APIs.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:posix:c:types.Timespec
+
+// Error and operation values belong to this target backend, never to public APIs.
+pub const EINTR: I32 = 4
+pub const ENOMEM: I32 = 12
+pub const EINVAL: I32 = 22
+pub const ERANGE: I32 = 34
+
+pub const WNOHANG: I32 = 1
+pub const SIGKILL: I32 = 9
+pub const O_RDONLY: I32 = 0
+pub const F_SETFD: I32 = 2
+pub const FD_CLOEXEC: I32 = 1
+
+@[abi("C")]
+extern {
+    // errno is thread-local on Linux; keep the storage lookup entirely here.
+    @[link_name("__errno_location")]
+    pub fun errno_location()-> *I32
+
+    // Time and scheduler operations.
+    pub fun nanosleep(request: *Timespec, remaining: *Timespec)-> I32
+    pub fun sched_yield()-> I32
+
+    // Environment and host identity operations. Semantic Grove names avoid
+    // leaking raw C surface names above this backend.
+    @[link_name("strlen")]
+    pub fun c_length(value: *U8)-> USize
+
+    @[link_name("getenv")]
+    pub fun environment_value(name: *U8)-> *U8
+
+    @[link_name("setenv")]
+    pub fun set_environment(name: *U8, value: *U8, replace: I32)-> I32
+
+    @[link_name("unsetenv")]
+    pub fun remove_environment(name: *U8)-> I32
+
+    @[link_name("clearenv")]
+    pub fun clear_environment()-> I32
+
+    @[link_name("getcwd")]
+    pub fun working_directory(buffer: *U8, size: USize)-> *U8
+
+    @[link_name("chdir")]
+    pub fun change_directory(path: *U8)-> I32
+
+    @[link_name("readlink")]
+    pub fun link_target(path: *U8, buffer: *U8, size: USize)-> I64
+
+    @[link_name("gethostname")]
+    pub fun host_name(buffer: *U8, size: USize)-> I32
+
+    @[link_name("getpid")]
+    pub fun current_process_id()-> I32
+
+    @[link_name("getppid")]
+    pub fun parent_process_id()-> I32
+
+    @[link_name("getuid")]
+    pub fun user_id()-> U32
+
+    @[link_name("geteuid")]
+    pub fun effective_user_id()-> U32
+
+    @[link_name("getgid")]
+    pub fun group_id()-> U32
+
+    @[link_name("getegid")]
+    pub fun effective_group_id()-> U32
+
+    // Descriptor and child-process primitives. Policy-bearing helpers below
+    // choose flags/options; raw ABI declarations remain here.
+    @[link_name("open")]
+    pub fun open_descriptor(path: *U8, flags: I32)-> I32
+
+    @[link_name("read")]
+    pub fun read_descriptor(fd: I32, buffer: *U8, len: USize)-> I64
+
+    @[link_name("write")]
+    pub fun write_descriptor(fd: I32, buffer: *U8, len: USize)-> I64
+
+    @[link_name("close")]
+    pub fun close_descriptor(fd: I32)-> I32
+
+    @[link_name("pipe")]
+    pub fun create_pipe(fds: *I32)-> I32
+
+    @[link_name("dup2")]
+    pub fun duplicate_descriptor(from: I32, to: I32)-> I32
+
+    @[link_name("fcntl")]
+    pub fun configure_descriptor(fd: I32, command: I32, argument: I32)-> I32
+
+    @[link_name("fork")]
+    pub fun launch_child()-> I32
+
+    @[link_name("execvp")]
+    pub fun execute_path(program: *U8, argv: **U8)-> I32
+
+    @[link_name("waitpid")]
+    pub fun wait_child(pid: I32, status: *I32, options: I32)-> I32
+
+    @[link_name("kill")]
+    pub fun send_signal(pid: I32, signal: I32)-> I32
+
+    @[link_name("_exit")]
+    pub fun terminate_child(code: I32)-> ()
+}
+
+/// Reads the current thread's platform error value immediately after a failed
+/// backend operation. Public modules translate it into library-level errors.
+pub fun errno()-> I32 {
+    return *errno_location()
+}
+
+/// Opens a host file for the read-only snapshots used by environment/process
+/// support. The access policy is owned here instead of being scattered in std.
+pub fun open_readonly(path: *U8)-> I32 {
+    return open_descriptor(path, O_RDONLY)
+}
+
+/// Marks an inherited descriptor close-on-exec as one atomic backend policy.
+pub fun descriptor_close_on_exec(fd: I32)-> I32 {
+    return configure_descriptor(fd, F_SETFD, FD_CLOEXEC)
+}
+
+/// Waits for one child state transition; public process code never handles the
+/// POSIX wait-options encoding.
+pub fun wait_for(pid: I32, status: *I32)-> I32 {
+    return wait_child(pid, status, 0)
+}
+
+/// Polls a child without blocking, using the target's no-hang option.
+pub fun poll_child(pid: I32, status: *I32)-> I32 {
+    return wait_child(pid, status, WNOHANG)
+}

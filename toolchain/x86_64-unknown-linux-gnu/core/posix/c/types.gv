@@ -1,0 +1,75 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:posix:c:types
+//
+// # Private POSIX C types
+//
+// Contains representation-only values used to model POSIX C ABI structures and constants.
+//
+// # Scope and invariants
+//
+// Safe process, environment, and task behavior belongs in the public `std` modules, not here.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+// POSIX C ABI values. This module intentionally contains representation-only
+// declarations; safe process semantics live in core:process.
+
+/// Names a type-level classification or alias used by `core:posix:c:types`.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type Pid = I32
+
+/// Names a type-level classification or alias used by `core:posix:c:types`.
+///
+/// # Type alias
+/// This alias does not change runtime representation; it gives a stable, readable name to an
+/// existing type expression.
+pub type WaitStatus = I32
+
+/// Defines the `Timespec` data type used by `core:posix:c:types`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Timespec {
+    pub tv_sec: I64,
+    pub tv_nsec: I64,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Parameters
+    /// - @param `seconds`: A whole-second component or count.
+    /// - @param `nanoseconds`: A nanosecond component or count.
+    ///
+    /// # Returns
+    /// The `Timespec` value produced by this operation.
+    pub fun new(seconds: I64, nanoseconds: I64)-> Timespec {
+        return Timespec { tv_sec: seconds, tv_nsec: nanoseconds }
+    }
+
+    /// Creates or returns the zero value for this API.
+    ///
+    /// # Returns
+    /// The `Timespec` value produced by this operation.
+    pub fun zero()-> Timespec {
+        return Timespec:new(0, 0)
+    }
+
+    /// Returns true when this number is zero.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_zero(self)-> Bool {
+        return self.tv_sec == 0 and self.tv_nsec == 0
+    }
+}

@@ -1,0 +1,1434 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:string
+//
+// # Owned byte strings
+//
+// Defines Grove’s `String` type and its constructors, allocation, concatenation, search,
+// transformation, parsing, and byte-view APIs.
+//
+// # Scope and invariants
+//
+// A Grove string is a byte string. APIs do not silently promise UTF-8 validation. Methods that
+// expose raw bytes or pointers borrow storage owned or referenced by the String.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:result
+use core:option
+use core:types.Number
+use core:any
+use core:mem
+use core:internal:backend:streams as io
+use core:vec.Vec
+
+/// An owned or borrowed byte-string value with explicit storage metadata.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct String {
+    /// Pointer to the backing storage.
+    ptr: *U8,
+
+    /// Logical number of initialized elements or bytes.
+    len: USize,
+
+    /// Allocated capacity measured in elements or bytes.
+    cap: USize,
+
+    /// Whether this value owns and must release its backing storage.
+    owned: Bool,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun new()-> String {
+        return String:empty()
+    }
+
+    /// Creates a value from the supplied source.
+    ///
+    /// # Parameters
+    /// - @param `src`: The source buffer, pointer, or collection.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun from(src: String)-> String {
+        return src
+    }
+
+    /// Creates a value from the supplied source.
+    ///
+    /// # Parameters
+    /// - @param `src[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun from(src[]: U8)-> String {
+        return String {
+            ptr: src.ptr,
+            len: src.len(),
+            cap: src.len(),
+            owned: false,
+        }
+    }
+
+    /// Creates a value from explicitly supplied storage parts.
+    ///
+    /// # Parameters
+    /// - @param `ptr`: A raw pointer used by this low-level operation.
+    /// - @param `len`: The requested logical length.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    ///
+    /// # Safety
+    /// The caller must ensure that the supplied raw storage remains valid for the returned value
+    /// and that ownership metadata matches the actual allocation.
+    pub fun from_parts(ptr: *U8, len: USize)-> String {
+        return String {
+            ptr: ptr,
+            len: len,
+            cap: len,
+            owned: false,
+        }
+    }
+
+    /// Creates an empty value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun empty()-> String {
+        return String { ptr: 0 as *U8, len: 0, cap: 0, owned: false }
+    }
+
+    /// Creates a value with the requested initial capacity.
+    ///
+    /// # Parameters
+    /// - @param `cap`: The requested capacity in elements or bytes.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun with_capacity(cap: USize)-> Result<String, String> {
+        if cap == 0 {
+            return Result:Ok(String:empty())
+        }
+        match mem:alloc_bytes(cap) {
+            Result:Ok(bytes) => {
+                return Result:Ok(String {
+                    ptr: bytes.ptr,
+                    len: 0,
+                    cap: cap,
+                    owned: true,
+                })
+            },
+            Result:Err(err) => {
+                return Result:Err(err)
+            },
+        }
+    }
+
+    /// Concatenates two strings into a newly owned string.
+    ///
+    /// # Parameters
+    /// - @param `a`: The first input value.
+    /// - @param `b`: The second input value.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun concat(a: String, b: String)-> Result<String, String> {
+        match String:with_capacity(a.len + b.len) {
+            Result:Ok(out) => {
+                var s = out
+                match s.push_str(a) {
+                    Result:Ok() => {},
+                    Result:Err(e) => {
+                        return Result:Err(e)
+                    },
+                }
+                match s.push_str(b) {
+                    Result:Ok() => {},
+                    Result:Err(e) => {
+                        return Result:Err(e)
+                    },
+                }
+                return Result:Ok(s)
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Combines path or text components using this type’s joining behavior.
+    ///
+    /// # Parameters
+    /// - @param `parts[]`: The input used by this operation.
+    /// - @param `sep`: The separator inserted or searched for by the operation.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun join(parts[]: String, sep: String)-> Result<String, String> {
+        if parts.len() == 0 {
+            return Result:Ok(String:empty())
+        }
+        var total: USize = 0
+        for i in 0..parts.len() {
+            if i < parts.len() {
+                total += parts[i].len
+                if i + 1 < parts.len() {
+                    total += sep.len
+                }
+            }
+        }
+        match String:with_capacity(total) {
+            Result:Ok(out) => {
+                var s = out
+                for i in 0..parts.len() {
+                    if i < parts.len() {
+                        match s.push_str(parts[i]) {
+                            Result:Ok() => {},
+                            Result:Err(e) => {
+                                return Result:Err(e)
+                            },
+                        }
+                        if i + 1 < parts.len() {
+                            match s.push_str(sep) {
+                                Result:Ok() => {},
+                                Result:Err(e) => {
+                                    return Result:Err(e)
+                                },
+                            }
+                        }
+                    }
+                }
+                return Result:Ok(s)
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Combines path or text components using this type’s joining behavior.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `parts[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun join(self, parts[]: String)-> Result<String, String> {
+        return String:join(parts, self)
+    }
+
+    /// Returns a string slice covering the requested byte range.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `start`: The inclusive starting position.
+    /// - @param `end`: The exclusive ending position.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun slice(self, start: USize, end: USize)-> Result<String, String> {
+        if start > end {
+            return Result:Err(String:from("String slice start is after end"))
+        }
+        if end > self.len {
+            return Result:Err(String:from("String slice end out of bounds"))
+        }
+        match String:with_capacity(end - start) {
+            Result:Ok(out) => {
+                var s = out
+                for i in start..end {
+                    if i < end {
+                        match s.push(self.ptr[i]) {
+                            Result:Ok() => {},
+                            Result:Err(e) => {
+                                return Result:Err(e)
+                            },
+                        }
+                    }
+                }
+                return Result:Ok(s)
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Splits this string around the supplied separator.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sep`: The separator inserted or searched for by the operation.
+    ///
+    /// # Returns
+    /// A `Result<Vec<String>, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun split(self, sep: String)-> Result<Vec<String>, String> {
+        if sep.len == 0 {
+            return Result:Err(String:from("String split separator cannot be empty"))
+        }
+        var parts = Vec<String>:new()
+        var start: USize = 0
+        var i: USize = 0
+        var done = false
+        for _ in 0..=self.len {
+            if not done {
+                if i + sep.len <= self.len {
+                    var found = true
+                    for j in 0..sep.len {
+                        if j < sep.len {
+                            if self.ptr[i + j] != sep.ptr[j] {
+                                found = false
+                            }
+                        }
+                    }
+                    if found {
+                        match self.slice(start, i) {
+                            Result:Ok(part) => {
+                                match parts.push(part) {
+                                    Result:Ok() => {},
+                                    Result:Err(e) => {
+                                        return Result:Err(e)
+                                    },
+                                }
+                            },
+                            Result:Err(e) => {
+                                return Result:Err(e)
+                            },
+                        }
+                        i += sep.len
+                        start = i
+                    } else {
+                        i += 1
+                    }
+                } else {
+                    match self.slice(start, self.len) {
+                        Result:Ok(part) => {
+                            match parts.push(part) {
+                                Result:Ok() => {},
+                                Result:Err(e) => {
+                                    return Result:Err(e)
+                                },
+                            }
+                        },
+                        Result:Err(e) => {
+                            return Result:Err(e)
+                        },
+                    }
+                    done = true
+                }
+            }
+        }
+        return Result:Ok(parts)
+    }
+
+    /// Returns the logical number of elements or bytes currently represented by this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun len(self)-> USize {
+        return self.len
+    }
+
+    /// Returns the amount of storage currently reserved by this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun capacity(self)-> USize {
+        return self.cap
+    }
+
+    /// Returns the native byte-slice view of this string.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `[]U8` value produced by this operation.
+    pub fun str(self)-> []U8 {
+        return []U8 { ptr: self.ptr, len: self.len }
+    }
+
+    /// Returns the byte representation associated with this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `[]U8` value produced by this operation.
+    pub fun bytes(self)-> []U8 {
+        return self.str()
+    }
+
+    /// Returns a raw pointer to the underlying storage.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `*U8` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    pub fun as_ptr(self)-> *U8 {
+        return self.ptr
+    }
+
+    /// Returns true when this value contains no elements or bytes.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_empty(self)-> Bool {
+        return self.len == 0
+    }
+
+    /// Returns true when this value owns its backing storage.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_owned(self)-> Bool {
+        return self.owned
+    }
+
+    /// Performs the `byte at` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `index`: A zero-based position.
+    ///
+    /// # Returns
+    /// A `Option<U8>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun byte_at(self, index: USize)-> Option<U8> {
+        if index >= self.len {
+            return Option:None()
+        }
+        return Option:Some(self.ptr[index])
+    }
+
+    /// Returns the value at a zero-based index using the API’s direct-access semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `index`: A zero-based position.
+    ///
+    /// # Returns
+    /// The `U8` value produced by this operation.
+    ///
+    /// # Safety
+    /// This direct-access method does not communicate failure through `Option` or `Result`; call it
+    /// only with an in-bounds index.
+    pub fun at(self, index: USize)-> U8 {
+        return self.ptr[index]
+    }
+
+    /// Compares the supplied values or ranges for equality.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun equals(self, other: String)-> Bool {
+        return self.str() == other.str()
+    }
+
+    /// Compares the supplied values or ranges for equality.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun equals(self, other[]: U8)-> Bool {
+        return self.str() == other
+    }
+
+    /// Performs the `eq` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun eq(self, other: String)-> Bool {
+        return self.equals(other)
+    }
+
+    /// Performs the `ne` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `other`: The comparison or alternate value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun ne(self, other: String)-> Bool {
+        return not self.equals(other)
+    }
+
+    /// Adds the right-hand operand to this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun +(self, rhs)-> String {
+        return String:concat(self, rhs).unwrap()
+    }
+
+    /// Compares this value and the right-hand operand for equality.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun ==(self, rhs)-> Bool {
+        return self.equals(rhs)
+    }
+
+    /// Compares this value and the right-hand operand for inequality.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun !=(self, rhs)-> Bool {
+        return not self.equals(rhs)
+    }
+
+    /// Returns true when this value begins with the supplied prefix.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `prefix`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun starts_with(self, prefix: String)-> Bool {
+        if prefix.len > self.len {
+            return false
+        }
+        for i in 0..prefix.len {
+            if i < prefix.len {
+                if self.ptr[i] != prefix.ptr[i] {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Returns true when this value ends with the supplied suffix.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `suffix`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun ends_with(self, suffix: String)-> Bool {
+        if suffix.len > self.len {
+            return false
+        }
+        var off = self.len - suffix.len
+        for i in 0..suffix.len {
+            if i < suffix.len {
+                if self.ptr[off + i] != suffix.ptr[i] {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Performs the `contains byte` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `byte`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun contains_byte(self, byte: U8)-> Bool {
+        for i in 0..self.len {
+            if i < self.len {
+                if self.ptr[i] == byte {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Performs the `find byte` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `byte`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Option<USize>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun find_byte(self, byte: U8)-> Option<USize> {
+        for i in 0..self.len {
+            if i < self.len {
+                if self.ptr[i] == byte {
+                    return Option:Some(i)
+                }
+            }
+        }
+        return Option:None()
+    }
+
+    /// Returns true when the requested value occurs in this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `needle`: The input used by this operation.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun contains(self, needle: String)-> Bool {
+        if needle.len == 0 {
+            return true
+        }
+        if needle.len > self.len {
+            return false
+        }
+        for i in 0..self.len {
+            if i + needle.len <= self.len {
+                var ok = true
+                for j in 0..needle.len {
+                    if j < needle.len {
+                        if self.ptr[i + j] != needle.ptr[j] {
+                            ok = false
+                        }
+                    }
+                }
+                if ok {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    /// Performs the `index of` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `needle`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Option<USize>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun index_of(self, needle: String)-> Option<USize> {
+        if needle.len == 0 {
+            return Option:Some(0)
+        }
+        if needle.len > self.len {
+            return Option:None()
+        }
+        for i in 0..self.len {
+            if i + needle.len <= self.len {
+                var ok = true
+                for j in 0..needle.len {
+                    if j < needle.len {
+                        if self.ptr[i + j] != needle.ptr[j] {
+                            ok = false
+                        }
+                    }
+                }
+                if ok {
+                    return Option:Some(i)
+                }
+            }
+        }
+        return Option:None()
+    }
+
+    /// Performs the `trim end newline` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun trim_end_newline(self)-> String {
+        var n = self.len
+        if n > 0 {
+            if self.ptr[n - 1] == 10 {
+                n -= 1
+            }
+        }
+        if n > 0 {
+            if self.ptr[n - 1] == 13 {
+                n -= 1
+            }
+        }
+        return String:from_parts(self.ptr, n)
+    }
+
+    /// Performs the `trim ascii end` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun trim_ascii_end(self)-> String {
+        var end = self.len
+        for _ in 0..self.len {
+            if end > 0 {
+                var c = self.ptr[end - 1]
+                if c == 32 or c == 9 or c == 10 or c == 13 {
+                    end -= 1
+                }
+            }
+        }
+        return String:from_parts(self.ptr, end)
+    }
+
+    /// Performs the `trim ascii start` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun trim_ascii_start(self)-> String {
+        var start: USize = 0
+        for _ in 0..self.len {
+            if start < self.len {
+                var c = self.ptr[start]
+                if c == 32 or c == 9 or c == 10 or c == 13 {
+                    start += 1
+                }
+            }
+        }
+        match String:with_capacity(self.len - start) {
+            Result:Ok(out) => {
+                var s = out
+                for i in start..self.len {
+                    if i < self.len {
+                        match s.push(self.ptr[i]) {
+                            Result:Ok() => {},
+                            Result:Err(_) => {
+                                return String:empty()
+                            },
+                        }
+                    }
+                }
+                return s
+            },
+            Result:Err(_) => {
+                return String:empty()
+            },
+        }
+    }
+
+    /// Performs the `trim ascii` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun trim_ascii(self)-> String {
+        var start: USize = 0
+        var end = self.len
+        for _ in 0..self.len {
+            if start < end {
+                var c = self.ptr[start]
+                if c == 32 or c == 9 or c == 10 or c == 13 {
+                    start += 1
+                }
+            }
+        }
+        for _ in 0..self.len {
+            if end > start {
+                var c = self.ptr[end - 1]
+                if c == 32 or c == 9 or c == 10 or c == 13 {
+                    end -= 1
+                }
+            }
+        }
+        match String:with_capacity(end - start) {
+            Result:Ok(out) => {
+                var s = out
+                for i in start..end {
+                    if i < end {
+                        match s.push(self.ptr[i]) {
+                            Result:Ok() => {},
+                            Result:Err(_) => {
+                                return String:empty()
+                            },
+                        }
+                    }
+                }
+                return s
+            },
+            Result:Err(_) => {
+                return String:empty()
+            },
+        }
+    }
+
+    /// Returns this text with leading and trailing whitespace removed according to the module
+    /// implementation.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun trim(self)-> String {
+        return self.trim_ascii()
+    }
+
+    /// Performs the `is ascii whitespace` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_ascii_whitespace(self)-> Bool {
+        if self.len == 0 {
+            return false
+        }
+        for i in 0..self.len {
+            if i < self.len {
+                var c = self.ptr[i]
+                if not (c == 32 or c == 9 or c == 10 or c == 13) {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    /// Performs the `is blank` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_blank(self)-> Bool {
+        if self.len == 0 {
+            return true
+        }
+        return self.is_ascii_whitespace()
+    }
+
+    /// Performs the `readln` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun readln(self)-> String {
+        return self.readln_capacity(4096)
+    }
+
+    /// Performs the `readln capacity` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `cap`: The requested capacity in elements or bytes.
+    ///
+    /// # Returns
+    /// The `String` value produced by this operation.
+    pub fun readln_capacity(self, cap: USize)-> String {
+        match String:with_capacity(cap) {
+            Result:Ok(buffer) => {
+                var text = buffer
+                var streams = io:standard_streams()
+                match io:read_into(streams.input, text.ptr, text.cap) {
+                    Result:Ok(count) => {
+                        text.len = count
+                        return text.trim_end_newline()
+                    },
+                    Result:Err(_) => {
+                        return String:empty()
+                    },
+                }
+            },
+            Result:Err(_) => {
+                return String:empty()
+            },
+        }
+    }
+
+    /// Appends a component or value to this receiver.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `byte`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun push(&self, byte: U8)-> Result<(), String> {
+        if self.len >= self.cap {
+            return Result:Err(String:from("string capacity exceeded"))
+        }
+        self.ptr[self.len] = byte
+        self.len += 1
+        return Result:Ok()
+    }
+
+    /// Performs the `push str` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `text`: The text or byte text processed by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun push_str(&self, text: String)-> Result<(), String> {
+        return self.push_bytes(text.bytes())
+    }
+
+    /// Performs the `push bytes` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `bytes[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun push_bytes(&self, bytes[]: U8)-> Result<(), String> {
+        for i in 0..bytes.len() {
+            if i < bytes.len() {
+                match self.push(bytes[i]) {
+                    Result:Ok() => {},
+                    Result:Err(err) => {
+                        return Result:Err(err)
+                    },
+                }
+            }
+        }
+        return Result:Ok()
+    }
+
+    /// Copies bytes or values according to this module’s copy behavior.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun copy(self)-> Result<String, String> {
+        match String:with_capacity(self.len) {
+            Result:Ok(out) => {
+                var s = out
+                match s.push_str(self) {
+                    Result:Ok() => {
+                        return Result:Ok(s)
+                    },
+                    Result:Err(e) => {
+                        return Result:Err(e)
+                    },
+                }
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Performs the `repeat` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `count`: The number of units to write or process.
+    ///
+    /// # Returns
+    /// A `Result<String, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun repeat(self, count: USize)-> Result<String, String> {
+        match String:with_capacity(self.len * count) {
+            Result:Ok(out) => {
+                var s = out
+                for i in 0..count {
+                    if i < count {
+                        match s.push_str(self) {
+                            Result:Ok() => {},
+                            Result:Err(e) => {
+                                return Result:Err(e)
+                            },
+                        }
+                    }
+                }
+                return Result:Ok(s)
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Performs the `parse i64` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<I64, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse_i64(self)-> Result<I64, String> {
+        var text = self.trim_ascii()
+        if text.len == 0 {
+            return Result:Err(String:from("empty integer"))
+        }
+        var neg = false
+        var i: USize = 0
+        for _ in 0..text.len {
+            if i < text.len {
+                var ws = text.ptr[i]
+                if ws == 32 or ws == 9 or ws == 10 or ws == 13 {
+                    i += 1
+                }
+            }
+        }
+        if i < text.len {
+            if text.ptr[i] == 45 {
+                neg = true
+                i += 1
+            }
+        }
+        if i >= text.len {
+            return Result:Err(String:from("empty integer"))
+        }
+        var value: I64 = 0
+        for _ in 0..text.len {
+            if i < text.len {
+                var ch = text.ptr[i]
+                if ch < 48 or ch > 57 {
+                    return Result:Err(String:from("invalid integer"))
+                }
+                value = value * 10 + (ch - 48) as I64
+                i += 1
+            }
+        }
+        if neg {
+            value = -value
+        }
+        return Result:Ok(value)
+    }
+
+    /// Performs the `parse i32` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<I32, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse_i32(self)-> Result<I32, String> {
+        match self.parse_i64() {
+            Result:Ok(v) => {
+                return Result:Ok(v as I32)
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Performs the `parse u64` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<U64, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse_u64(self)-> Result<U64, String> {
+        var text = self.trim_ascii()
+        if text.len == 0 {
+            return Result:Err(String:from("empty integer"))
+        }
+        var i: USize = 0
+        for _ in 0..text.len {
+            if i < text.len {
+                var ws = text.ptr[i]
+                if ws == 32 or ws == 9 or ws == 10 or ws == 13 {
+                    i += 1
+                }
+            }
+        }
+        if i >= text.len {
+            return Result:Err(String:from("empty integer"))
+        }
+        var value: U64 = 0
+        for _ in 0..text.len {
+            if i < text.len {
+                var ch = text.ptr[i]
+                if ch < 48 or ch > 57 {
+                    return Result:Err(String:from("invalid unsigned integer"))
+                }
+                value = value * 10 + (ch - 48) as U64
+                i += 1
+            }
+        }
+        return Result:Ok(value)
+    }
+
+    /// Performs the `parse f64` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<F64, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse_f64(self)-> Result<F64, String> {
+        var text = self.trim_ascii()
+        if text.len == 0 {
+            return Result:Err(String:from("empty float"))
+        }
+        var i: USize = 0
+        var negative = false
+        if i < text.len {
+            var sign = text.ptr[i]
+            if sign == 45 {
+                negative = true
+                i += 1
+            } else if sign == 43 {
+                i += 1
+            }
+        }
+        var value: F64 = 0.0
+        var fraction_scale: F64 = 0.1
+        var in_fraction = false
+        var mantissa_done = false
+        var digit_count: USize = 0
+        for _ in 0..text.len {
+            if i < text.len and not mantissa_done {
+                var ch = text.ptr[i]
+                if ch >= 48 and ch <= 57 {
+                    var digit = (ch - 48) as F64
+                    if in_fraction {
+                        value += digit * fraction_scale
+                        fraction_scale *= 0.1
+                    } else {
+                        value = value * 10.0 + digit
+                    }
+                    digit_count += 1
+                    i += 1
+                } else if ch == 46 and not in_fraction {
+                    in_fraction = true
+                    i += 1
+                } else {
+                    mantissa_done = true
+                }
+            }
+        }
+        if digit_count == 0 {
+            return Result:Err(String:from("invalid float"))
+        }
+        var exponent_negative = false
+        var exponent: I32 = 0
+        if i < text.len {
+            var marker = text.ptr[i]
+            if marker == 101 or marker == 69 {
+                i += 1
+                if i < text.len {
+                    var exponent_sign = text.ptr[i]
+                    if exponent_sign == 45 {
+                        exponent_negative = true
+                        i += 1
+                    } else if exponent_sign == 43 {
+                        i += 1
+                    }
+                }
+                var exponent_digits: USize = 0
+                var significant_digits: USize = 0
+                var exponent_out_of_range = false
+                for _ in 0..text.len {
+                    if i < text.len {
+                        var ch = text.ptr[i]
+                        if ch < 48 or ch > 57 {
+                            return Result:Err(String:from("invalid float exponent"))
+                        }
+                        var digit = (ch - 48) as I32
+                        if significant_digits != 0 or digit != 0 {
+                            significant_digits += 1
+                        }
+                        if significant_digits > 3 {
+                            exponent_out_of_range = true
+                        } else {
+                            exponent = exponent * 10 + digit
+                        }
+                        exponent_digits += 1
+                        i += 1
+                    }
+                }
+                if exponent_digits == 0 {
+                    return Result:Err(String:from("invalid float exponent"))
+                }
+                if exponent_out_of_range or (not exponent_negative and exponent > 308) or (exponent_negative and exponent > 324) {
+                    return Result:Err(String:from("float exponent out of range"))
+                }
+            }
+        }
+        if i != text.len {
+            return Result:Err(String:from("invalid float"))
+        }
+        if exponent != 0 {
+            var scale: F64 = 1.0
+            for _ in 0..exponent {
+                if exponent_negative {
+                    scale /= 10.0
+                } else {
+                    scale *= 10.0
+                }
+            }
+            value *= scale
+        }
+        if negative {
+            value = -value
+        }
+        return Result:Ok(value)
+    }
+
+    /// Performs the `parse f32` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<F32, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse_f32(self)-> Result<F32, String> {
+        match self.parse_f64() {
+            Result:Ok(v) => {
+                return Result:Ok(v as F32)
+            },
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+    }
+
+    /// Performs the `parse bool` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<Bool, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse_bool(self)-> Result<Bool, String> {
+        if self.equals("true") {
+            return Result:Ok(true)
+        }
+        if self.equals("false") {
+            return Result:Ok(false)
+        }
+        return Result:Err(String:from("invalid bool"))
+    }
+
+    /// Returns true when this value contains at least one element or byte.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun not_empty(self)-> Bool {
+        return not self.is_empty()
+    }
+
+    /// Performs the `len u64` operation used by `core:string`.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `U64` value produced by this operation.
+    pub fun len_u64(self)-> U64 {
+        return self.len as U64
+    }
+
+    /// Parses this text as the requested target type.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Result<T, String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun parse<T: Number>(self)-> Result<T, String> {
+        if any:is_float<T>() {
+            match self.parse_f64() {
+                Result:Ok(v) => {
+                    return Result:Ok(v as T)
+                },
+                Result:Err(e) => {
+                    return Result:Err(e)
+                },
+            }
+        } else {
+            match self.parse_i64() {
+                Result:Ok(v) => {
+                    return Result:Ok(v as T)
+                },
+                Result:Err(e) => {
+                    return Result:Err(e)
+                },
+            }
+        }
+    }
+}
+
+/// Creates a `String` through the public `String:from` overload set.
+///
+/// The macro is a concise source-level constructor. Its captured expression
+/// is inserted once and then resolved by the normal overload rules.
+///
+/// # Parameters
+/// - @param `src`: Text or another value accepted by `String:from`.
+pub macro str {
+    ($src:expr) => {
+        String:from($src)
+    }
+}
+
+// A String owns or borrows storage; `str()` exposes only its native byte view.
+// Literals are also []U8, so text comparison never needs compiler knowledge of
+// this struct's fields or name.
+
+/*
+* Parse a decimal floating-point literal without relying on the host C library.
+* Accepted grammar:
+*
+*     [+-]? ( DIGITS [ . DIGITS? ]? | . DIGITS ) ( [eE] [+-]? DIGITS )?
+*
+* The parser is deliberately strict: trailing bytes and non-finite spellings
+* (`NaN`, `inf`) are rejected instead of being silently accepted.  Exponents
+* outside the finite F64 decimal range return Err rather than producing a
+* platform-dependent infinity or denormal value.
+*/
+
+/*
+* Generic numeric parsing preserves the existing integer parser for every
+* integer target.  The float branch is selected from the instantiated type,
+* so `parse<F32>()` and `parse<F64>()` retain the fractional component while
+* integer calls keep their strict integer grammar and exact I64 accumulation.
+*/

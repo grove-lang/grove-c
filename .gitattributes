@@ -1,0 +1,16 @@
+* text=auto eol=lf
+*.gv text
+*.c text
+*.h text
+*.cpp text
+*.md text
+*.rb text
+*.yml text
+*.yaml text
+*.json text
+*.sh text eol=lf
+vendor/** linguist-vendored
+vendor/** -diff
+*.a binary
+*.so binary
+*.vsix binary

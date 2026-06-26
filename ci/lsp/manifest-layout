@@ -1,0 +1,39 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'fileutils'
+require 'pathname'
+load File.join(__dir__, '..', 'lib', 'common')
+load File.join(__dir__, '..', 'lib', 'lsp-contract')
+
+build_dir = GroveCI.parse_build_dir!(ARGV)
+grove = GroveCI.require_grove_binary!(build_dir)
+
+GroveCI.with_temporary_prefix do |prefix|
+  runtime = prefix.join('runtime')
+  FileUtils.mkdir_p(runtime)
+  FileUtils.cp_r(GroveCI::ROOT.join('toolchain'), runtime)
+  FileUtils.cp_r(GroveCI::ROOT.join('targets'), runtime)
+  FileUtils.mkdir_p(runtime.join('.cache'))
+
+  core = runtime.join('toolchain', 'x86_64-unknown-linux-gnu', 'core')
+  FileUtils.mv(core.join('std'), core.join('explicit-library'))
+  FileUtils.mv(core.join('prelude.gv'), core.join('implicit-root.gv'))
+
+  manifest = core.join('CORE-MANIFEST.conf')
+  source = manifest.read
+  source.sub!('prelude = "prelude.gv"', 'prelude = "implicit-root.gv"')
+  source.sub!('std = "std"', 'std = "explicit-library"')
+  abort 'ci/lsp/manifest-layout: failed to rewrite prelude declaration' unless source.include?('prelude = "implicit-root.gv"')
+  abort 'ci/lsp/manifest-layout: failed to rewrite std declaration' unless source.include?('std = "explicit-library"')
+  manifest.write(source)
+
+  GroveLspContract.assert_protocol!(grove, environment: {
+    'GROVE_HOME' => runtime.to_s,
+    'GROVE_TOOLCHAIN' => nil,
+    'GROVE_CORE_MANIFEST' => nil
+  }, std_source_suffix: '/explicit-library/fs.gv')
+end
+
+puts 'ci/lsp/manifest-layout: ok'

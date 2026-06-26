@@ -1,0 +1,17 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+#
+require 'pathname'
+load File.join(__dir__, '..', 'lib', 'lsp-contract')
+
+prefix = Pathname.new(ARGV.fetch(0, '/usr'))
+grove = prefix.join('bin', 'grove')
+abort "installed-runtime: missing launcher: #{grove}" unless grove.executable?
+GroveLspContract.assert_protocol!(grove, environment: {
+  'GROVE_HOME' => nil,
+  'GROVE_TOOLCHAIN' => nil,
+  'GROVE_CORE_MANIFEST' => nil,
+  'GROVE_TARGET_ROOT' => nil
+})
+puts "installed LSP runtime: #{prefix.join('lib', 'grove')}"

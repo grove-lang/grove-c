@@ -1,0 +1,13 @@
+trait Identity {
+    fun identity(self)-> I32
+}
+
+impl Identity for I32 {
+    fun identity(self)-> I32 {
+        return self
+    }
+}
+
+fun main()-> I32 {
+    return 0
+}

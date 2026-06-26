@@ -1,0 +1,20 @@
+fun identity<T>(value: T)-> T {
+    return value
+}
+
+fun main()-> I32 {
+    var direct = identity(String:from("generic expression"))
+    var wrapped = Option:Some(String:from("enum payload"))
+    var names = vec(str("Joe"))
+
+    if not direct.equals(str("generic expression")) { return 1 }
+    match wrapped {
+        Option:Some(value) => {
+            if not value.equals(str("enum payload")) { return 2 }
+        }
+        Option:None() => { return 3 }
+    }
+    if names.len() != 1 { return 4 }
+    if not names.at(0).equals(str("Joe")) { return 5 }
+    return 0
+}

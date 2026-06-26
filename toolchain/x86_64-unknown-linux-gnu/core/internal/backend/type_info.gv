@@ -1,0 +1,16 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:internal:backend:type_info
+//
+// Compile-time type metadata boundary.  This module is intentionally internal:
+// std:any owns the public reflection API, while the backend only materializes
+// concrete metadata for an already-monomorphized type parameter.
+///////////////////////////////////////////////////////////////////////////////
+
+@[intrinsic("grove.type.id")]
+pub fun id<T>()-> U128
+
+@[intrinsic("grove.type.name")]
+pub fun name<T>()-> String
+
+@[intrinsic("grove.type.size")]
+pub fun size<T>()-> USize

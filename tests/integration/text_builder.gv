@@ -1,0 +1,9 @@
+use std:text.StringBuilder
+fun main()-> I32 {
+    var builder = StringBuilder:new()
+    builder.append("grove").unwrap()
+    builder.append(" compiler").unwrap()
+    var text = builder.finish()
+    if not text.equals("grove compiler") { return 1 }
+    return 0
+}

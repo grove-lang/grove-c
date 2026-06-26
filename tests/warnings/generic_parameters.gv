@@ -1,0 +1,7 @@
+// Type and const generic binders are compile-time only. They must never
+// receive W102, even when a declaration does not mention every binder.
+pub fun identity<T, E>(value: T) -> T {
+    return value
+}
+
+fun main() {}

@@ -1,0 +1,265 @@
+# frozen_string_literal: true
+
+# Shared implementation for the repository's CMake build entry points.
+#
+# This file deliberately has no `.rb` suffix. It is Ruby source loaded by the
+# executable programs beside it, while the public commands remain simple:
+#
+#   ./bootstrap
+#   ./build-scripts/make
+#   ./build-scripts/ninja
+#
+# There is no network code here. The only external programs this module starts
+# are local build tools selected by the caller: CMake, the chosen generator,
+# and Grove's own repository checks. Commands are always represented as arrays;
+# no path, option, or environment value is interpolated into a shell string.
+
+require 'etc'
+require 'fileutils'
+require 'optparse'
+require 'pathname'
+require 'shellwords'
+
+module GroveBuild
+  # The repository root is computed from this file rather than the caller's
+  # current directory. Running a build command from another directory therefore
+  # cannot make CMake treat an unrelated folder as the Grove source tree.
+  ROOT = Pathname.new(File.realpath(File.join(__dir__, '..'))).freeze
+
+  module_function
+
+  # Print the exact, shell-escaped argument list before executing it. The output
+  # is for review only: `system(*argv)` receives the original array and never
+  # invokes a shell. A non-zero status stops the build immediately.
+  def run!(argv, chdir: ROOT, env: {})
+    words = argv.map(&:to_s)
+    puts "+ #{Shellwords.join(words)}"
+    ok = system(env, *words, chdir: chdir.to_s)
+    status = $? ? $?.exitstatus : nil
+    abort "build: command failed#{status ? " (status #{status})" : ''}" unless ok
+  end
+
+  # `command -v` is a shell builtin, but invoking it through `system` would be
+  # unnecessary. Inspecting PATH directly is deterministic and works on small
+  # Linux installations that do not ship `which`.
+  def executable_in_path?(name)
+    ENV.fetch('PATH', '').split(File::PATH_SEPARATOR).any? do |directory|
+      candidate = File.join(directory, name)
+      File.file?(candidate) && File.executable?(candidate)
+    end
+  end
+
+  # A build entry point declares its own generator command. This gives a clear
+  # error when `./build-scripts/ninja` is used before Ninja is installed instead
+  # of letting CMake fail later with a generator-specific diagnostic.
+  def require_commands!(commands, program)
+    missing = commands.reject { |command| executable_in_path?(command) }
+    return if missing.empty?
+
+    abort <<~MESSAGE
+      #{program}: missing required command(s): #{missing.join(', ')}
+      Run ./dependencies.sh to inspect or install the Linux build requirements.
+    MESSAGE
+  end
+
+  # Relative build directories are intentionally rooted at the checkout. This
+  # makes `--build-dir out/release` independent of the shell's current folder.
+  def absolute_path(value)
+    path = Pathname.new(value)
+    path = ROOT.join(path) unless path.absolute?
+    path.expand_path.cleanpath
+  end
+
+  # Cleaning is the only destructive operation in the build helpers. Refuse the
+  # filesystem root, the source checkout, and the caller's home directory even
+  # when a path typo points there. Other directories are accepted deliberately:
+  # external build trees are a supported CMake workflow.
+  def unsafe_clean_target?(path)
+    protected = [Pathname.new('/'), ROOT, Pathname.new(Dir.home).expand_path]
+    protected.any? { |entry| path == entry }
+  end
+
+  def remove_build_directory!(path)
+    abort "build: refusing to clean unsafe path: #{path}" if unsafe_clean_target?(path)
+    return unless path.exist?
+
+    puts "+ remove #{path}"
+    FileUtils.rm_rf(path.to_s)
+  end
+
+  # Grove links a pinned set of static LLVM archives committed below vendor/.
+  # A source checkout is valid only when it has both the C API headers and the
+  # archive used by the link contract.  We do not fall back to a system LLVM:
+  # doing that would silently change the compiler ABI and invalidate a release.
+  LLVM_SDK_REQUIRED_FILES = [
+    ['include', 'llvm-c', 'Core.h'],
+    ['lib', 'libLLVMCore.a']
+  ].freeze
+
+  # Return the exact files missing from a candidate SDK. Keeping this separate
+  # from the boolean predicate lets the error distinguish a missing vendor
+  # directory from a damaged source archive that retained headers but omitted
+  # static archives.
+  def llvm_sdk_missing_files(path)
+    LLVM_SDK_REQUIRED_FILES.filter_map do |segments|
+      relative = File.join(*segments)
+      relative unless path.join(*segments).file?
+    end
+  end
+
+  def llvm_sdk?(path)
+    llvm_sdk_missing_files(path).empty?
+  end
+
+  # Resolve the SDK in one place for every build entry point.  The explicit
+  # override is useful for packagers, but it is validated by exactly the same
+  # static-link contract as the checked-in vendor directory.
+  def select_llvm_sdk!
+    explicit = ENV['GROVE_VENDOR_LLVM_ROOT']
+    if explicit && !explicit.empty?
+      candidate = Pathname.new(explicit).expand_path
+      missing = llvm_sdk_missing_files(candidate)
+      unless missing.empty?
+        abort <<~MESSAGE
+          build: GROVE_VENDOR_LLVM_ROOT is not a usable static LLVM SDK: #{candidate}
+          missing: #{missing.join(', ')}
+          Grove source builds require the pinned static LLVM archive set.
+        MESSAGE
+      end
+      return candidate
+    end
+
+    vendor_root = ROOT.join('vendor')
+    all_candidates = vendor_root.glob('LLVM-*').select(&:directory?).sort
+    abort 'build: missing vendor/LLVM-*; this source checkout has no vendored LLVM SDK' if all_candidates.empty?
+
+    usable = all_candidates.select { |candidate| llvm_sdk?(candidate) }
+    if usable.empty?
+      details = all_candidates.map do |candidate|
+        "  #{candidate.relative_path_from(ROOT)}: missing #{llvm_sdk_missing_files(candidate).join(', ')}"
+      end
+      abort <<~MESSAGE
+        build: vendored LLVM SDK is incomplete
+        #{details.join("\n")}
+
+        Grove links LLVM statically. Re-extract a complete Grove source archive;
+        do not replace this SDK with a system LLVM installation.
+      MESSAGE
+    end
+    if usable.length > 1
+      abort 'build: multiple usable vendored LLVM SDKs found; set GROVE_VENDOR_LLVM_ROOT explicitly'
+    end
+
+    usable.first
+  end
+
+  # Bootstrap uses this before asking for Make or Ninja. This prevents a broken
+  # source archive from looking like a generator problem in interactive output.
+  def audit_vendored_llvm!
+    select_llvm_sdk!
+  end
+
+  # Use a conservative automatic ceiling. A machine can report dozens of
+  # logical CPUs while a container has much smaller memory/process limits; an
+  # unconstrained C++/LLVM link can then fail for reasons unrelated to Grove.
+  # `--jobs COUNT` remains an explicit user override.
+  DEFAULT_AUTOMATIC_JOBS_CAP = 12
+
+  def processor_count
+    [Etc.nprocessors, DEFAULT_AUTOMATIC_JOBS_CAP].min
+  rescue StandardError
+    1
+  end
+
+  # CMake records its selected generator in CMakeCache.txt. Reusing a cache for
+  # another generator is invalid; explain that exact condition rather than
+  # allowing CMake's generic cache error to obscure it.
+  def cached_generator(build_dir)
+    cache = build_dir.join('CMakeCache.txt')
+    return nil unless cache.file?
+
+    File.foreach(cache) do |line|
+      match = line.match(/^CMAKE_GENERATOR:INTERNAL=(.*)$/)
+      return match[1] if match
+    end
+    nil
+  end
+
+  def ensure_generator_compatibility!(build_dir, generator)
+    existing = cached_generator(build_dir)
+    return if existing.nil? || existing == generator
+
+    abort <<~MESSAGE
+      build: #{build_dir} was configured with #{existing.inspect}, not #{generator.inspect}
+      Choose a different --build-dir or rerun with --clean.
+    MESSAGE
+  end
+
+  # Parse the common, reviewable CMake build contract. Generator-specific
+  # programs supply only their name, CMake generator, required tool command and
+  # a non-overlapping default output directory.
+  def run_build_program!(program:, generator:, generator_command:, default_build_dir:)
+    options = {
+      build_dir: default_build_dir,
+      build_type: 'Debug',
+      clean: false,
+      build_server: true,
+      build_gvc: true,
+      jobs: processor_count
+    }
+
+    parser = OptionParser.new do |opts|
+      opts.banner = <<~USAGE
+        Usage: ./#{program} [options]
+
+        Configure and build Grove with CMake's #{generator} generator.
+        This command does not install packages, install Grove, or modify files
+        outside the selected build directory.
+      USAGE
+
+      opts.on('--build-dir DIR', 'CMake build directory; relative paths use the repository root') { |value| options[:build_dir] = value }
+      opts.on('--release', 'configure a Release build') { options[:build_type] = 'Release' }
+      opts.on('--debug', 'configure a Debug build (the default)') { options[:build_type] = 'Debug' }
+      opts.on('--clean', 'remove the selected build directory before configuring') { options[:clean] = true }
+      opts.on('--jobs COUNT', Integer, "parallel build jobs; automatic default is capped at #{DEFAULT_AUTOMATIC_JOBS_CAP}") do |value|
+        raise OptionParser::InvalidArgument, 'COUNT must be greater than zero' if value <= 0
+        options[:jobs] = value
+      end
+      opts.on('--no-server', 'do not build the language server') { options[:build_server] = false }
+      opts.on('--no-gvc', 'do not build the LLVM-backed raw compiler') { options[:build_gvc] = false }
+      opts.on('-h', '--help', 'print this help') { puts opts; exit 0 }
+    end
+
+    begin
+      parser.parse!
+      abort "#{program}: unexpected argument(s): #{ARGV.join(' ')}" unless ARGV.empty?
+    rescue OptionParser::ParseError => error
+      warn "#{program}: #{error.message}"
+      warn parser
+      exit 2
+    end
+
+    abort "#{program}: Grove source builds currently require Linux" unless RUBY_PLATFORM.include?('linux')
+    require_commands!(%w[cmake cc c++] + [generator_command], program)
+
+    build_dir = absolute_path(options[:build_dir])
+    remove_build_directory!(build_dir) if options[:clean]
+    ensure_generator_compatibility!(build_dir, generator)
+    llvm_root = select_llvm_sdk!
+
+    run!(
+      [
+        'cmake', '-S', ROOT.to_s, '-B', build_dir.to_s,
+        '-G', generator,
+        "-DCMAKE_BUILD_TYPE=#{options[:build_type]}",
+        "-DGROVE_BUILD_SERVER=#{options[:build_server] ? 'ON' : 'OFF'}",
+        "-DGROVE_BUILD_GVC=#{options[:build_gvc] ? 'ON' : 'OFF'}",
+        "-DGROVE_RECONFIGURE_ON_BUILD=OFF",
+        "-DGROVE_VENDOR_LLVM_ROOT=#{llvm_root}"
+      ]
+    )
+    run!(['cmake', '--build', build_dir.to_s, '--parallel', options[:jobs].to_s])
+
+    puts "built: #{build_dir.join('bin', 'grove')}"
+  end
+end

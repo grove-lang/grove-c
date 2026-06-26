@@ -1,0 +1,73 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:upper_hex
+//
+// # Uppercase hexadecimal formatting
+//
+// Defines uppercase hexadecimal formatting for signed and unsigned integer values.
+//
+// # Scope and invariants
+//
+// Formatting streams output to a caller-supplied sink.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:fmt
+use core:types.SignedInteger
+use core:types.UnsignedInteger
+
+/// Defines the `UpperHex` trait contract used by `core:upper_hex`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait UpperHex {
+    /// Writes the uppercase hexadecimal representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:upper_hex`.
+    fun fmt_upper_hex(self, sink: ([]U8) => ())-> ()
+}
+
+/// Implements `UpperHex` for `T: UnsignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl UpperHex for T: UnsignedInteger {
+    /// Writes the uppercase hexadecimal representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:upper_hex`.
+    fun fmt_upper_hex(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 16, "0123456789ABCDEF", sink)
+    }
+}
+
+/// Implements `UpperHex` for `T: SignedInteger`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl UpperHex for T: SignedInteger {
+    /// Writes the uppercase hexadecimal representation into the supplied byte sink.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `sink`: A callback that receives rendered byte fragments.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:upper_hex`.
+    fun fmt_upper_hex(self: T, sink: ([]U8) => ())-> () {
+        fmt:write_unsigned_base(self as U128, 16, "0123456789ABCDEF", sink)
+    }
+}

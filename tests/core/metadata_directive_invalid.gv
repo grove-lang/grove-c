@@ -1,0 +1,9 @@
+// Compiler behavior requires @[]; plain @abi is metadata and must be rejected.
+@abi("C")
+export fun invalid_boundary()-> I32 {
+    return 0
+}
+
+fun main()-> I32 {
+    return invalid_boundary()
+}

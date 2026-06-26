@@ -1,0 +1,17 @@
+///////////////////////////////////////////////////////////////////////////////
+// Runtime regression: `and`/`or` must not evaluate a decided right operand.
+///////////////////////////////////////////////////////////////////////////////
+
+fun main()-> I32 {
+    var args = Vec<String>:new()
+
+    if args.len() != 0 and args.at(0).equals(String:from("unexpected")) {
+        return 1
+    }
+
+    if args.len() == 0 or args.at(0).equals(String:from("unexpected")) {
+        return 0
+    }
+
+    return 2
+}

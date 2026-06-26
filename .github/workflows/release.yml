@@ -1,0 +1,49 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    name: Release validation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Audit source build dependencies
+        run: ./dependencies.sh --check
+      - name: Validate public release metadata and source layout
+        run: |
+          ./scripts/release-check
+          ./ci/verify/tree-layout
+          ./ci/verify/vendored-llvm
+          ./ci/verify/repository-contract
+          ./ci/verify/public-api-boundary
+      - name: Build compiler and smoke the runtime
+        run: |
+          ./ci/build/ninja
+          ./ci/smoke/compiler --build-dir build/ci/ninja
+          ./ci/install/prefix --build-dir build/ci/ninja
+
+  source-release:
+    name: Publish source archive
+    needs: validate
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build reproducible source archive
+        run: ./scripts/source-archive --version "${GITHUB_REF_NAME#v}"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Grove C $GITHUB_REF_NAME" \
+            --generate-notes

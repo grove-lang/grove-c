@@ -1,0 +1,603 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:vec
+//
+// # Growable vectors
+//
+// Defines `Vec<T>`, an owning growable contiguous collection with allocation, capacity management,
+// element access, mutation, and the prelude-provided `vec(...)` constructor macro.
+//
+// # Scope and invariants
+//
+// The vector owns its allocation. Methods returning raw pointers or using `at` expose lower-level
+// behavior; bounds-aware methods return `Option` or `Result` instead.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:string
+use core:internal:backend:type_info as type_info
+use core:result
+use core:option
+use core:mem
+
+/// An owning growable contiguous collection of values of type `T`.
+///
+/// # Structure
+/// The fields and variants below describe the complete source-level representation exposed by this
+/// module.
+pub struct Vec<T> {
+    /// Pointer to the backing storage.
+    ptr: *T,
+
+    /// Logical number of initialized elements or bytes.
+    len: USize,
+
+    /// Allocated capacity measured in elements or bytes.
+    cap: USize,
+
+    /// Creates a new value in its initial state.
+    ///
+    /// # Returns
+    /// The `Vec<T>` value produced by this operation.
+    pub fun new()-> Vec<T> {
+        return Vec<T> {
+            ptr: 0 as *T,
+            len: 0,
+            cap: 0,
+        }
+    }
+
+    /// Creates a vector containing one value.
+    ///
+    /// This constructor is intentionally generic over its argument, allowing
+    /// `vec(first, ...)` to infer `Vec<T>` from the first expression without a
+    /// compiler-only vector path.
+    pub fun one(value: T)-> Result<Vec<T>, String> {
+        // A USize-width initial bucket avoids the immediate 1 -> 2 -> 4
+        // reallocations common to small inferred literals without tying the
+        // collection to a fixed platform-specific constant.
+        match Vec<T>:with_capacity(type_info:size<USize>()) {
+            Result:Ok(list) => {
+                list.ptr[0] = value
+                list.len = 1
+                return Result:Ok(list)
+            },
+            Result:Err(error) => {
+                return Result:Err(error)
+            },
+        }
+    }
+
+    /// Creates a value with the requested initial capacity.
+    ///
+    /// # Parameters
+    /// - @param `cap`: The requested capacity in elements or bytes.
+    ///
+    /// # Returns
+    /// A `Result<Vec<T>, String>` value describing either the successful operation result or a
+    /// reported failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun with_capacity(cap: USize)-> Result<Vec<T>, String> {
+        if cap == 0 {
+            return Result:Ok(Vec<T>:new())
+        }
+        var bytes = cap * type_info:size<T>()
+        var raw = mem:malloc(bytes)
+        if raw as USize == 0 {
+            return Result:Err(String:from("Vec allocation failed"))
+        }
+        return Result:Ok(Vec<T> {
+            ptr: raw as *T,
+            len: 0,
+            cap: cap,
+        })
+    }
+
+    /// Returns the logical number of elements or bytes currently represented by this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun len(self)-> USize {
+        return self.len
+    }
+
+    /// Returns the amount of storage currently reserved by this value.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun capacity(self)-> USize {
+        return self.cap
+    }
+
+    /// Returns true when this value contains no elements or bytes.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun is_empty(self)-> Bool {
+        return self.len == 0
+    }
+
+    /// Returns true when this value contains at least one element or byte.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    pub fun not_empty(self)-> Bool {
+        return self.len != 0
+    }
+
+    /// Returns a raw pointer to the underlying storage.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `*T` value produced by this operation.
+    ///
+    /// # Safety
+    /// The returned or consumed raw pointer is only valid while its backing storage and ownership
+    /// invariants remain valid.
+    pub fun as_ptr(self)-> *T {
+        return self.ptr
+    }
+
+    /// Returns the number of additional elements that fit without reallocating.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `USize` value produced by this operation.
+    pub fun remaining_capacity(self)-> USize {
+        return self.cap - self.len
+    }
+
+    /// Removes the logical contents while retaining any allocated capacity when applicable.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    pub fun clear(&self)-> () {
+        self.len = 0
+    }
+
+    /// Shortens the logical contents to the requested length when the requested length is smaller.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `len`: The requested logical length.
+    pub fun truncate(&self, len: USize)-> () {
+        if len < self.len {
+            self.len = len
+        }
+    }
+
+    /// Ensures enough capacity is available for an upcoming operation.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `additional`: The minimum number of additional element slots required.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun reserve(&self, additional: USize)-> Result<(), String> {
+        var needed = self.len + additional
+        if needed <= self.cap {
+            return Result:Ok()
+        }
+        var next = self.cap
+        if next == 0 {
+            next = 1
+        }
+
+        // At most one doubling per address bit is necessary. This remains
+        // correct for every supported USize width without a fixed magic bound.
+        for _ in 0..(type_info:size<USize>() * 8) {
+            if next < needed {
+                next *= 2
+            }
+        }
+        if next < needed {
+            return Result:Err(String:from("Vec capacity overflow"))
+        }
+        var bytes = next * type_info:size<T>()
+        var raw = 0 as *U8
+        if self.ptr as USize == 0 {
+            raw = mem:malloc(bytes)
+        } else {
+            raw = mem:realloc(self.ptr as *U8, bytes)
+        }
+        if raw as USize == 0 {
+            return Result:Err(String:from("Vec reserve failed"))
+        }
+        self.ptr = raw as *T
+        self.cap = next
+        return Result:Ok()
+    }
+
+    /// Appends a component or value to this receiver.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun push(&self, value: T)-> Result<(), String> {
+        match self.reserve(1) {
+            Result:Ok() => {},
+            Result:Err(err) => {
+                return Result:Err(err)
+            },
+        }
+        self.ptr[self.len] = value
+        self.len += 1
+        return Result:Ok()
+    }
+
+    /// Appends each supplied value to the end of the collection.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `values[]`: The input used by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun push_many(&self, values[]: T)-> Result<(), String> {
+        match self.reserve(values.len()) {
+            Result:Ok() => {},
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+        for i in 0..values.len() {
+            if i < values.len() {
+                self.ptr[self.len] = values[i]
+                self.len += 1
+            }
+        }
+        return Result:Ok()
+    }
+
+    /// Removes and returns the final component or element when present.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun pop(&self)-> Option<T> {
+        if self.len == 0 {
+            return Option:None()
+        }
+        self.len -= 1
+        return Option:Some(self.ptr[self.len])
+    }
+
+    /// Returns the first element when one is present.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun first(self)-> Option<T> {
+        if self.len == 0 {
+            return Option:None()
+        }
+        return Option:Some(self.ptr[0])
+    }
+
+    /// Returns the last element when one is present.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun last(self)-> Option<T> {
+        if self.len == 0 {
+            return Option:None()
+        }
+        return Option:Some(self.ptr[self.len - 1])
+    }
+
+    /// Returns the value at a zero-based index when the index is in bounds.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `index`: A zero-based position.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun get(self, index: USize)-> Option<T> {
+        if index >= self.len {
+            return Option:None()
+        }
+        return Option:Some(self.ptr[index])
+    }
+
+    /// Returns the value at an index or the supplied fallback when it is unavailable.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `index`: A zero-based position.
+    /// - @param `fallback`: The value returned or used when the receiver does not contain a usable
+    ///   value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    pub fun get_or(self, index: USize, fallback: T)-> T {
+        match self.get(index) {
+            Option:Some(v) => {
+                return v
+            },
+            Option:None() => {
+                return fallback
+            },
+        }
+    }
+
+    /// Returns the value at a zero-based index using the API’s direct-access semantics.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `index`: A zero-based position.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Safety
+    /// This direct-access method does not communicate failure through `Option` or `Result`; call it
+    /// only with an in-bounds index.
+    pub fun at(self, index: USize)-> T {
+        return self.ptr[index]
+    }
+
+    /// Sets a value in the current configuration or environment context.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `index`: A zero-based position.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun set(&self, index: USize, value: T)-> Result<(), String> {
+        if index >= self.len {
+            return Result:Err(String:from("Vec index out of bounds"))
+        }
+        self.ptr[index] = value
+        return Result:Ok()
+    }
+
+    /// Exchanges the values at two zero-based indices.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `a`: The first input value.
+    /// - @param `b`: The second input value.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun swap(&self, a: USize, b: USize)-> Result<(), String> {
+        if a >= self.len or b >= self.len {
+            return Result:Err(String:from("Vec swap index out of bounds"))
+        }
+        var tmp = self.ptr[a]
+        self.ptr[a] = self.ptr[b]
+        self.ptr[b] = tmp
+        return Result:Ok()
+    }
+
+    /// Inserts a value at a zero-based position, shifting later elements when required.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `index`: A zero-based position.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun insert(&self, index: USize, value: T)-> Result<(), String> {
+        if index > self.len {
+            return Result:Err(String:from("Vec insert index out of bounds"))
+        }
+        match self.reserve(1) {
+            Result:Ok() => {},
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+        var j = self.len
+        for _ in 0..self.len {
+            if j > index {
+                self.ptr[j] = self.ptr[j - 1]
+                j -= 1
+            }
+        }
+        self.ptr[index] = value
+        self.len += 1
+        return Result:Ok()
+    }
+
+    /// Removes a value from the current configuration or environment context.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `index`: A zero-based position.
+    ///
+    /// # Returns
+    /// A `Option<T>` that is `Some` when a matching value is available and `None` otherwise.
+    pub fun remove(&self, index: USize)-> Option<T> {
+        if index >= self.len {
+            return Option:None()
+        }
+        var out = self.ptr[index]
+        var i = index
+        for _ in 0..self.len {
+            if i + 1 < self.len {
+                self.ptr[i] = self.ptr[i + 1]
+                i += 1
+            }
+        }
+        self.len -= 1
+        return Option:Some(out)
+    }
+
+    /// Reverses the logical order of the contained values in place.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    pub fun reverse(&self)-> () {
+        if self.len <= 1 {
+            return
+        }
+        var i: USize = 0
+        var j = self.len - 1
+        for _ in 0..self.len {
+            if i < j {
+                var tmp = self.ptr[i]
+                self.ptr[i] = self.ptr[j]
+                self.ptr[j] = tmp
+                i += 1
+                j -= 1
+            }
+        }
+    }
+
+    /// Writes the supplied value across the target byte range or collection.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    pub fun fill(&self, value: T)-> () {
+        for i in 0..self.len {
+            if i < self.len {
+                self.ptr[i] = value
+            }
+        }
+    }
+
+    /// Changes the logical length, extending with the supplied value when growth is required.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    /// - @param `new_len`: The input used by this operation.
+    /// - @param `value`: The value consumed, stored, converted, or processed by this operation.
+    ///
+    /// # Returns
+    /// A `Result<(), String>` value describing either the successful operation result or a reported
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns `Err` when the requested operation cannot complete; inspect the error value for the
+    /// module-specific reason.
+    pub fun resize(&self, new_len: USize, value: T)-> Result<(), String> {
+        if new_len <= self.len {
+            self.len = new_len
+            return Result:Ok()
+        }
+        match self.reserve(new_len - self.len) {
+            Result:Ok() => {},
+            Result:Err(e) => {
+                return Result:Err(e)
+            },
+        }
+        for _ in 0..new_len {
+            if self.len < new_len {
+                self.ptr[self.len] = value
+                self.len += 1
+            }
+        }
+        return Result:Ok()
+    }
+
+    /// Releases backing storage owned by this value or raw allocation.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Safety
+    /// This operation works on raw memory. The caller must uphold allocation ownership, lifetime,
+    /// range, alignment, and overlap requirements imposed by the underlying primitive.
+    pub fun free(&self)-> () {
+        if self.ptr as USize != 0 {
+            mem:free(self.ptr as *U8)
+        }
+        self.ptr = 0 as *T
+        self.len = 0
+        self.cap = 0
+    }
+}
+
+/// Creates an owning vector and infers its element type from the first value.
+///
+/// The macro expands to ordinary public `Vec` operations; it is not a
+/// compiler special case. A non-empty call starts with one initialized element
+/// and grows geometrically for additional values. Empty vectors require an
+/// expected type, for example `var values: Vec<I32> = vec()`.
+pub macro vec {
+    ($first:expr $($value:expr)*) => {
+        (if true {
+            var list = Vec:one($first).unwrap()
+            $(
+                list.push($value).unwrap()
+            )*
+            list
+        } else {
+            Vec:one($first).unwrap()
+        })
+    }
+
+    () => {
+        Vec:new()
+    }
+}

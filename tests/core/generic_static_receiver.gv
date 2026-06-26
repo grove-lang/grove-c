@@ -1,0 +1,9 @@
+use std:arena
+
+fun main() -> () {
+    var blocks = Vec<arena:ArenaBlock>:new()
+    var nested = Vec<Vec<arena:ArenaBlock>>:new()
+    var layouts = Vec<(*arena:ArenaBlock, []U8)>:new()
+
+    println("{}", blocks.len() + nested.len() + layouts.len())
+}

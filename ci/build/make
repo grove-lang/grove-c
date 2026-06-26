@@ -1,0 +1,13 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Configure and compile the CI Make build. CI owns this fixed output directory
+# so smoke and installation contracts can consume the same completed artifacts.
+
+load File.join(__dir__, '..', 'lib', 'common')
+
+abort "Usage: #{File.basename($PROGRAM_NAME)}" unless ARGV.empty?
+GroveCI.run!([
+  GroveCI::ROOT.join('build-scripts', 'make').to_s,
+  '--build-dir', 'build/ci/make', '--release'
+])

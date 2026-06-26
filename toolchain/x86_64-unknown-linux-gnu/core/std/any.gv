@@ -1,0 +1,64 @@
+///////////////////////////////////////////////////////////////////////////////
+// std:any
+//
+// Runtime-accessible metadata for a concrete monomorphized Grove type.
+// TypeId is opaque by API: compare values through equals rather than relying
+// on its representation.  IDs are only meaningful within compatible Grove
+// builds and must not be persisted as a cross-version format.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:internal:backend:type_info as backend
+
+pub struct TypeId {
+    value: U128,
+
+    pub fun equals(self, other: TypeId)-> Bool {
+        return self.value == other.value
+    }
+
+    pub fun not_equals(self, other: TypeId)-> Bool {
+        return self.value != other.value
+    }
+
+    pub fun of<T>()-> TypeId {
+        return TypeId { value: backend:id<T>() }
+    }
+}
+
+pub struct Type {
+    id_value: TypeId,
+    name_value: String,
+    size_value: USize,
+
+    pub fun id(self)-> TypeId {
+        return self.id_value
+    }
+
+    pub fun name(self)-> String {
+        return self.name_value
+    }
+
+    pub fun size(self)-> USize {
+        return self.size_value
+    }
+}
+
+/// Returns the identity token for T.  It is equivalent to TypeId:of<T>().
+pub fun type_id<T>()-> TypeId {
+    return TypeId:of<T>()
+}
+
+/// Returns a fully-qualified canonical name for T.
+pub fun type_name<T>()-> String {
+    return backend:name<T>()
+}
+
+/// Returns complete metadata for T.  All fields are generated from the same
+/// concrete type argument, so id/name/size cannot disagree.
+pub fun type_of<T>()-> Type {
+    return Type {
+        id_value: TypeId:of<T>(),
+        name_value: type_name<T>(),
+        size_value: backend:size<T>(),
+    }
+}

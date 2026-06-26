@@ -1,0 +1,164 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:integer_ops
+//
+// # Integer operations
+//
+// Defines convenience operations shared by all Grove integer types, including parity checks and
+// wrapping increment/decrement behavior.
+//
+// # Scope and invariants
+//
+// These methods operate with the arithmetic semantics of the receiver type. Use them when the
+// intent is clearer than spelling the underlying expression.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:types.Integer
+
+/// Defines the `IntegerOps` trait contract used by `core:integer_ops`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait IntegerOps {
+    /// Returns true when this integer has an even remainder modulo two.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun is_even(self)-> Bool
+    /// Returns true when this integer has an odd remainder modulo two.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun is_odd(self)-> Bool
+    /// Returns true when this integer is divisible by the supplied divisor.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun divisible_by(self, rhs: Self)-> Bool
+    /// Returns this integer incremented using the receiver type’s arithmetic behavior.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun wrapping_inc(self)-> Self
+    /// Returns this integer decremented using the receiver type’s arithmetic behavior.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun wrapping_dec(self)-> Self
+}
+
+/// Implements `IntegerOps` for `T: Integer`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl IntegerOps for T: Integer {
+    /// Returns true when this integer has an even remainder modulo two.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun is_even(self: T)-> Bool {
+        return self % 2 as T == 0 as T
+    }
+
+    /// Returns true when this integer has an odd remainder modulo two.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun is_odd(self: T)-> Bool {
+        return self % 2 as T != 0 as T
+    }
+
+    /// Returns true when this integer is divisible by the supplied divisor.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    /// - @param `rhs`: The right-hand operand.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun divisible_by(self: T, rhs: T)-> Bool {
+        if rhs == 0 as T {
+            return false
+        }
+        return self % rhs == 0 as T
+    }
+
+    /// Returns this integer incremented using the receiver type’s arithmetic behavior.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun wrapping_inc(self: T)-> T {
+        return self + 1 as T
+    }
+
+    /// Returns this integer decremented using the receiver type’s arithmetic behavior.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:integer_ops`.
+    fun wrapping_dec(self: T)-> T {
+        return self - 1 as T
+    }
+}

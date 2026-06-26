@@ -1,0 +1,138 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:signed_ops
+//
+// # Signed numeric operations
+//
+// Defines signed-number helpers such as absolute value, sign inspection, and negativity checks.
+//
+// # Scope and invariants
+//
+// Methods operate on signed integers and floating-point values according to the receiver’s
+// arithmetic representation.
+//
+// # Source documentation
+//
+// Every declaration in this module is documented in-place. Rust-style headings
+// describe behavior, while `@param` entries name each input explicitly. These
+// comments are source documentation: they do not alter runtime behavior.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:types.Signed
+
+/// Defines the `SignedOps` trait contract used by `core:signed_ops`.
+///
+/// # Implementors
+/// Types implement this trait through `impl Trait for Type { ... }` declarations.
+pub trait SignedOps {
+    /// Returns the absolute value of this signed number.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Self` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun abs(self)-> Self
+    /// Replaces this signed number with its absolute value.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun abs_mut(&self)-> ()
+    /// Returns true when this duration or value is negative.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun is_negative(self)-> Bool
+    /// Returns the sign classification of this number.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun sign(self)-> I32
+}
+
+/// Implements `SignedOps` for `T: Signed`.
+///
+/// # Dispatch
+/// These methods participate in ordinary Grove trait dispatch; no compiler special case is involved.
+pub impl SignedOps for T: Signed {
+    /// Returns the absolute value of this signed number.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `T` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun abs(self: T)-> T {
+        if self < 0 as T {
+            return -self
+        }
+        return self
+    }
+
+    /// Replaces this signed number with its absolute value.
+    ///
+    /// # Parameters
+    /// - @param `&self`: The mutable receiver value.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun abs_mut(&self: T)-> () {
+        if self < 0 as T {
+            self = -self
+        }
+    }
+
+    /// Returns true when this duration or value is negative.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `Bool` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun is_negative(self: T)-> Bool {
+        return self < 0 as T
+    }
+
+    /// Returns the sign classification of this number.
+    ///
+    /// # Parameters
+    /// - @param `self`: The receiver value.
+    ///
+    /// # Returns
+    /// The `I32` value produced by this operation.
+    ///
+    /// # Implementation note
+    /// This item is an internal implementation detail of `core:signed_ops`.
+    fun sign(self: T)-> I32 {
+        if self < 0 as T {
+            return -1
+        }
+        if self > 0 as T {
+            return 1
+        }
+        return 0
+    }
+}

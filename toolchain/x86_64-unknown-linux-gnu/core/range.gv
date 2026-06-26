@@ -1,0 +1,49 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:range
+//
+// # Zero-based ranges
+//
+// Provides a small macro for creating a half-open range that begins at zero.
+//
+// `range(end)` expands to `0..end`.
+//
+// # Range semantics
+//
+// The generated range includes zero and excludes its end value. `range(3)`
+// therefore produces `0`, `1`, and `2`.
+///////////////////////////////////////////////////////////////////////////////
+
+/// Creates a half-open range starting at zero.
+///
+/// `range(end)` expands directly to `0..end`.
+///
+/// # Parameters
+/// - @param `times`: The exclusive end of the generated range.
+///
+/// # Returns
+/// A range beginning at `0` and ending immediately before `times`.
+///
+/// # Examples
+///
+/// ```grove
+/// for index in range(5) {
+///     println("{}", index)
+/// }
+/// ```
+///
+/// This is equivalent to:
+///
+/// ```grove
+/// for index in 0..5 {
+///     println("{}", index)
+/// }
+/// ```
+///
+/// # Notes
+/// This macro only creates the range expression. It does not execute a loop
+/// by itself; use it with `for` or pass it where a range is accepted.
+pub macro range {
+    ($times:expr) => {
+        0..$times
+    }
+}

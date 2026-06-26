@@ -1,0 +1,22 @@
+///////////////////////////////////////////////////////////////////////////////
+// core:any
+//
+// Internal generic type predicates needed by core itself.  The public
+// reflection surface lives in std:any.  Keeping this tiny layer in core avoids
+// making String/Vec depend on optional std modules.
+///////////////////////////////////////////////////////////////////////////////
+
+use core:internal:backend:type_info as backend
+
+pub fun type_id_value<T>()-> U128 {
+    return backend:id<T>()
+}
+
+pub fun is_float<T>()-> Bool {
+    var id = type_id_value<T>()
+    return id == type_id_value<F8>() or
+           id == type_id_value<F16>() or
+           id == type_id_value<F32>() or
+           id == type_id_value<F64>() or
+           id == type_id_value<F128>()
+}
